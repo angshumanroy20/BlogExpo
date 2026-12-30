@@ -1,0 +1,168 @@
+# BlogExpo
+
+Multi-tenant blogging platform for independent writers and small teams — designed to be faster, simpler, and safer than a typical WordPress site.
+
+- Product specification, roles, user journeys, MVP scope, and targets: [SPEC.md](./SPEC.md)
+- Engineering rules and security guardrails: [CLAUDE.md](./CLAUDE.md)
+
+## Tech Stack (Installed Versions)
+
+| Layer | Package | Version |
+| --- | --- | --- |
+| Framework | `next` (App Router, Cache Components) | `16.5.3` |
+| UI Runtime | `react` / `react-dom` | `19.3.1` |
+| Language | `typescript` (strict mode) | `6.0.3` |
+| Styling | `tailwindcss` / `@tailwindcss/postcss` | `4.3.5` |
+| UI Components | `shadcn` (`base-nova` preset, `@base-ui/react`, `class-variance-authority`, `cn`, `lucide-react`) | `4.24.1` |
+| Database / ORM | PostgreSQL (`postgres:17-alpine`) + `drizzle-orm` / `drizzle-kit` / `postgres` | `0.45.4` / `0.31.11` / `4.4.0` |
+| Validation | `zod` | `4.6.7` |
+| Linting | `eslint` / `eslint-config-next` | `9.39.5` / `16.5.3` |
+| Unit Tests | `vitest` / `@vitejs/plugin-react` / `jsdom` | `5.1.2` / `6.4.0` / `31.3.0` |
+| E2E Tests | `@playwright/test` | `1.66.1` |
+
+> **Why `eslint@9.39.5` and `typescript@6.0.3`?** `eslint-config-next@16.5.3` bundles plugins whose peer ranges currently cap ESLint at `^9` and TypeScript at `<6.1.0`. Upgrade them once `eslint-config-next` widens its peer ranges.
+
+## Prerequisites
+
+- **Node.js** `>=22.12.0`
+- **pnpm** `10.x` (via `corepack enable` or standalone install)
+- **Docker** (with Docker Compose) for local PostgreSQL
+
+## Local Setup
+
+1. **Install dependencies:**
+
+   ```bash
+   pnpm install
+   ```
+
+2. **Create your local environment file:**
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   On Windows PowerShell:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   Replace `CHANGE_ME_LOCAL_ONLY` in `.env` with a local-only database password in both `POSTGRES_PASSWORD` and `DATABASE_URL`. Never commit `.env` or any `.env*` file (except `.env.example`).
+
+3. **Start local PostgreSQL via Docker Compose:**
+
+   ```bash
+   docker compose up -d
+   docker compose ps
+   ```
+
+   Postgres listens on `127.0.0.1:5432` by default (configurable via `POSTGRES_PORT` in `.env`) and stores data in the `blogexpo_postgres_data` volume.
+
+4. **Apply database migrations:**
+
+   ```bash
+   pnpm db:migrate
+   ```
+
+5. **Run the development server:**
+
+   ```bash
+   pnpm dev
+   ```
+
+   Open `http://localhost:3000`.
+
+6. **Verify the health check route:**
+
+   ```bash
+   curl -i http://localhost:3000/api/health
+   ```
+
+   - Returns `200` with `{"status":"ok","checks":{"database":"ok"},"timestamp":"..."}` when PostgreSQL is reachable.
+   - Returns `503` with `{"status":"degraded","checks":{"database":"unavailable"},"timestamp":"..."}` when PostgreSQL is unavailable (no internal error details leaked).
+   - Always includes `Cache-Control: no-store`.
+
+## Available Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `pnpm dev` | Start Next.js development server |
+| `pnpm build` | Build production bundle |
+| `pnpm start` | Start production server |
+| `pnpm typecheck` | Run `next typegen && tsc --noEmit` (strict mode) |
+| `pnpm lint` | Run ESLint flat config (`eslint .`) |
+| `pnpm test` | Run Vitest unit tests once (`vitest run`) |
+| `pnpm test:watch` | Run Vitest in watch mode |
+| `pnpm test:e2e` | Run Playwright smoke tests (requires a prior `pnpm build`) |
+| `pnpm db:generate` | Generate Drizzle SQL migration files into `drizzle/` |
+| `pnpm db:migrate` | Apply pending SQL migrations via `drizzle-kit` |
+| `pnpm db:studio` | Open Drizzle Studio |
+
+## Playwright E2E Setup
+
+Install the Chromium browser binary once locally:
+
+```bash
+pnpm exec playwright install chromium
+```
+
+Build and run E2E smoke tests:
+
+```bash
+pnpm build
+pnpm test:e2e
+```
+
+To require a healthy database (`200`) from `/api/health` during E2E (enabled in CI):
+
+```bash
+PLAYWRIGHT_EXPECT_DB=1 pnpm test:e2e
+```
+
+## Database Workflow (Drizzle)
+
+- Schema lives in `src/db/schema.ts` (starting with the root `sites` tenant table).
+- After modifying `src/db/schema.ts`, generate and review a migration SQL file before committing:
+
+  ```bash
+  pnpm db:generate
+  pnpm db:migrate
+  ```
+
+- Never run `drizzle-kit push` against staging or production.
+
+## Environment Validation
+
+- All server env vars are parsed with Zod in `src/env.ts` (protected with `import "server-only"` so it cannot be imported into Client Components).
+- See `.env.example` for the full list of variables (`POSTGRES_*`, `DATABASE_URL`, `APP_URL`, `ROOT_DOMAIN`).
+
+## Security Headers & Next.js Config
+
+`next.config.ts` enables `cacheComponents: true`, `partialPrefetching: true`, `reactStrictMode: true`, and `poweredByHeader: false`, and sets baseline headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `Content-Security-Policy` (`base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'`), and `Strict-Transport-Security` in production.
+
+Nonce-based `script-src` CSP via Next.js 16 `proxy.ts` will be added alongside dynamic tenant routing and authentication. The app uses a system sans font stack (zero build-time external font fetches and zero font-swap CLS); self-hosted webfonts via `next/font/local` can be added later if desired.
+
+## CI (GitHub Actions)
+
+[.github/workflows/ci.yml](./.github/workflows/ci.yml) runs on pushes to `main`/`master` and on all pull requests with least-privilege permissions (`contents: read`):
+
+1. Starts a `postgres:17-alpine` service container
+2. Runs `pnpm install --frozen-lockfile`
+3. Runs `pnpm db:migrate`
+4. Runs `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build`
+5. Installs Playwright Chromium and runs `pnpm test:e2e` with `PLAYWRIGHT_EXPECT_DB=1`
+
+## Dependency Notes
+
+Per [CLAUDE.md](./CLAUDE.md), every direct dependency is kept minimal and justified:
+
+- **Runtime:** `next`, `react`, `react-dom` (App Router framework); `zod` (server-side validation & env parsing); `drizzle-orm` + `postgres` (type-safe PostgreSQL queries); `server-only` (build-time guard against leaking DB/env modules to Client Components); `@base-ui/react`, `class-variance-authority`, `cn`, `lucide-react`, `shadcn` (added by `shadcn init` for the `base-nova` UI primitives).
+- **Dev:** `typescript`, `@types/*` (strict typechecking); `tailwindcss`, `@tailwindcss/postcss`, `tw-animate-css` (Tailwind v4 styling); `eslint`, `eslint-config-next` (Next.js flat-config linting); `drizzle-kit`, `dotenv`, `tsx` (SQL migration CLI and TS tooling); `vitest`, `@vitejs/plugin-react`, `jsdom` (unit/integration tests); `@playwright/test` (E2E tests).
+
+Not yet installed (will be added when their respective features are implemented): Tiptap (`v3.x`), Better Auth (`1.7.x`), and S3 SDK.
+
+## Notes on Windows Sandbox / Docker
+
+- This project assumes Docker Desktop (or another Docker engine) for local PostgreSQL. If Docker is not installed locally, `/api/health` still builds and returns `503` cleanly when no database is reachable.
+- Stop and clean up local Postgres with `docker compose down` (add `-v` to wipe the volume).
