@@ -184,4 +184,36 @@ describe("/api/sites/[siteId]/posts routes", () => {
     );
     expect(res.status).toBe(403);
   });
+
+  it("requires scheduledAt when scheduling a post", async () => {
+    getServerSessionMock.mockResolvedValue({ user: { id: "editor-1" } });
+
+    const missingDateRes = await statusPost(
+      new Request("http://localhost:3000", {
+        method: "POST",
+        body: JSON.stringify({ action: "schedule" }),
+      }),
+      { params: Promise.resolve({ siteId: SITE_ID, postId: POST_ID }) },
+    );
+    expect(missingDateRes.status).toBe(400);
+    expect(transitionSitePostStatusMock).not.toHaveBeenCalled();
+
+    transitionSitePostStatusMock.mockResolvedValueOnce({
+      id: POST_ID,
+      status: "scheduled",
+      scheduledAt: new Date("2027-01-05T10:00:00.000Z"),
+      publishedAt: null,
+    });
+    const okRes = await statusPost(
+      new Request("http://localhost:3000", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "schedule",
+          scheduledAt: "2027-01-05T10:00:00.000Z",
+        }),
+      }),
+      { params: Promise.resolve({ siteId: SITE_ID, postId: POST_ID }) },
+    );
+    expect(okRes.status).toBe(200);
+  });
 });

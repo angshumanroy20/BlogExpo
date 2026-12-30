@@ -68,7 +68,7 @@ async function EditPostContent({
     role: site.role,
   };
   const resource = {
-    ownerUserId: post.authorId,
+    ownerUserId: post.authorId ?? undefined,
     isDraft: post.status === "draft",
   };
 

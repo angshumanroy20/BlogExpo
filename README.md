@@ -99,6 +99,7 @@ Multi-tenant blogging platform for independent writers and small teams — desig
 | `pnpm test:e2e` | Run Playwright smoke tests (requires a prior `pnpm build`) |
 | `pnpm db:generate` | Generate Drizzle SQL migration files into `drizzle/` |
 | `pnpm db:migrate` | Apply pending SQL migrations via `drizzle-kit` |
+| `pnpm db:seed` | Run idempotent sample seed data (`src/db/seed.ts`) |
 | `pnpm db:studio` | Open Drizzle Studio |
 
 ## Playwright E2E Setup
@@ -167,7 +168,8 @@ Not yet installed (will be added when their respective features are implemented)
 ## Multi-Tenancy, Auth & Posts Notes
 
 - **Generate `BETTER_AUTH_SECRET`:** run `openssl rand -base64 32` and place it in `.env` (never commit real secrets).
-- **Schema:** Better Auth's `organization`, `member`, and `invitation` models map onto `sites`, `site_members` (SQL FK `site_id`), and `site_invitations` (SQL FK `site_id`), plus `posts` (canonical Tiptap JSON, SQL FK `site_id`, unique `(site_id, slug)`, status `CHECK` constraint), `audit_logs` (SQL FK `site_id`), and `rate_limit`.
+- **Schema:** Better Auth's `organization`, `member`, and `invitation` models map onto `sites` (with soft delete `deleted_at`), `site_members` (SQL FK `site_id`, role `CHECK`), and `site_invitations` (SQL FK `site_id`), plus `media`, `posts` (canonical Tiptap JSON, `draft`/`in_review`/`scheduled`/`published`/`archived`, SEO fields, soft delete `deleted_at`, partial unique active `(site_id, slug)`, nullable `author_id` `ON DELETE SET NULL`), `pages`, `revisions` (dual nullable FKs with `CHECK`), `categories`, `post_categories`, `tags`, `post_tags`, `comments` (plain-text body), `subscribers` (hashed tokens only), `redirects`, `audit_logs`, and `rate_limit`. Composite FKs enforce tenant isolation inside PostgreSQL (migration `0003` uses PostgreSQL 15+ column-list `ON DELETE SET NULL ("cover_media_id")` so `site_id` remains `NOT NULL`).
+- **Seed data:** Run `pnpm db:seed` after migrations to populate 2 sample sites (`acme-notes`, `field-dispatch`), 4 users across all roles (no hardcoded passwords), and sample rows across every content/taxonomy/ops table. Safe to re-run (`onConflictDoNothing`).
 - **Routes added:** `/sign-in`, `/sign-up`, `/dashboard`, `/dashboard/sites/[siteId]`, `/dashboard/sites/[siteId]/posts`, `/dashboard/sites/[siteId]/posts/new`, `/dashboard/sites/[siteId]/posts/[postId]`, `/dashboard/sites/[siteId]/posts/[postId]/preview`, `/api/auth/[...all]`, `/api/sites`, `/api/sites/[siteId]`, `/api/sites/[siteId]/members`, `/api/sites/[siteId]/members/[memberId]`, `/api/sites/[siteId]/invitations`, `/api/sites/[siteId]/audit-logs`, `/api/sites/[siteId]/posts`, `/api/sites/[siteId]/posts/[postId]`, and `/api/sites/[siteId]/posts/[postId]/status`.
 - **RBAC:** Every mutation and private read verifies session, resolves membership for `site_id`, and checks `requirePermission` in `src/lib/authz.ts` (matching the `SPEC.md` Owner/Admin/Editor/Author matrix).
 - **Content safety:** Post bodies are stored canonically as Zod-allowlisted Tiptap JSON (`src/lib/posts/content.ts`), blocking unsafe URL schemes and unknown nodes, and rendered via pure React JSX (`PostContentRenderer`) without `dangerouslySetInnerHTML`.

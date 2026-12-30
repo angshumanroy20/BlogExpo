@@ -58,13 +58,18 @@ describe("createPostSchema and updatePostSchema", () => {
 describe("resolvePostTransition", () => {
   it("enforces valid status transitions", () => {
     expect(resolvePostTransition("draft", "submit_review")).toBe("in_review");
+    expect(resolvePostTransition("draft", "schedule")).toBe("scheduled");
+    expect(resolvePostTransition("in_review", "schedule")).toBe("scheduled");
+    expect(resolvePostTransition("scheduled", "publish")).toBe("published");
     expect(resolvePostTransition("in_review", "publish")).toBe("published");
     expect(resolvePostTransition("draft", "publish")).toBe("published");
     expect(resolvePostTransition("published", "unpublish")).toBe("draft");
+    expect(resolvePostTransition("scheduled", "unpublish")).toBe("draft");
     expect(resolvePostTransition("published", "archive")).toBe("archived");
     expect(resolvePostTransition("archived", "restore_draft")).toBe("draft");
 
     expect(resolvePostTransition("published", "submit_review")).toBeNull();
+    expect(resolvePostTransition("published", "schedule")).toBeNull();
     expect(resolvePostTransition("published", "publish")).toBeNull();
     expect(resolvePostTransition("draft", "unpublish")).toBeNull();
     expect(resolvePostTransition("archived", "archive")).toBeNull();

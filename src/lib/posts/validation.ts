@@ -2,6 +2,7 @@ import { z } from "zod";
 import { normalizeSlug } from "@/lib/sites/validation";
 import {
   EMPTY_TIPTAP_DOC,
+  isSafeHref,
   isSafeImageSrc,
   tiptapDocSchema,
 } from "./content";
@@ -9,6 +10,7 @@ import {
 export const POST_STATUSES = [
   "draft",
   "in_review",
+  "scheduled",
   "published",
   "archived",
 ] as const;
@@ -17,6 +19,7 @@ export type PostStatus = (typeof POST_STATUSES)[number];
 
 export const POST_TRANSITION_ACTIONS = [
   "submit_review",
+  "schedule",
   "publish",
   "unpublish",
   "archive",
@@ -41,8 +44,7 @@ export const postSlugSchema = z
     message: "Slug cannot contain consecutive hyphens",
   });
 
-const optionalText = (max: number) =>
-  z.string().trim().max(max).nullish();
+const optionalText = (max: number) => z.string().trim().max(max).nullish();
 
 const optionalImageUrl = z
   .string()
@@ -50,6 +52,15 @@ const optionalImageUrl = z
   .max(2048)
   .refine((value) => value === "" || isSafeImageSrc(value), {
     message: "Cover image URL must use http://, https://, or a relative path",
+  })
+  .nullish();
+
+const optionalCanonicalUrl = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine((value) => value === "" || isSafeHref(value), {
+    message: "Canonical URL must use http://, https://, or a relative path",
   })
   .nullish();
 
@@ -67,10 +78,14 @@ export const createPostSchema = z
     slug: postSlugSchema.optional(),
     excerpt: optionalText(320),
     contentJson: tiptapDocSchema.default(EMPTY_TIPTAP_DOC),
+    coverMediaId: z.uuid().nullish(),
     coverImageUrl: optionalImageUrl,
     coverImageAlt: optionalText(300),
     seoTitle: optionalText(120),
     seoDescription: optionalText(320),
+    canonicalUrl: optionalCanonicalUrl,
+    ogImageMediaId: z.uuid().nullish(),
+    noIndex: z.boolean().optional(),
   })
   .strict();
 
@@ -85,10 +100,14 @@ export const updatePostSchema = z
     slug: postSlugSchema.optional(),
     excerpt: optionalText(320),
     contentJson: tiptapDocSchema.optional(),
+    coverMediaId: z.uuid().nullish(),
     coverImageUrl: optionalImageUrl,
     coverImageAlt: optionalText(300),
     seoTitle: optionalText(120),
     seoDescription: optionalText(320),
+    canonicalUrl: optionalCanonicalUrl,
+    ogImageMediaId: z.uuid().nullish(),
+    noIndex: z.boolean().optional(),
     expectedUpdatedAt: z.iso.datetime().optional(),
   })
   .strict()
@@ -98,18 +117,30 @@ export const updatePostSchema = z
       data.slug !== undefined ||
       data.excerpt !== undefined ||
       data.contentJson !== undefined ||
+      data.coverMediaId !== undefined ||
       data.coverImageUrl !== undefined ||
       data.coverImageAlt !== undefined ||
       data.seoTitle !== undefined ||
-      data.seoDescription !== undefined,
+      data.seoDescription !== undefined ||
+      data.canonicalUrl !== undefined ||
+      data.ogImageMediaId !== undefined ||
+      data.noIndex !== undefined,
     { message: "Provide at least one field to update" },
   );
 
 export const transitionPostStatusSchema = z
   .object({
     action: z.enum(POST_TRANSITION_ACTIONS),
+    scheduledAt: z.iso.datetime().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (data) => data.action !== "schedule" || data.scheduledAt !== undefined,
+    {
+      message: "scheduledAt is required when scheduling a post",
+      path: ["scheduledAt"],
+    },
+  );
 
 export type CreatePostInput = z.infer<typeof createPostSchema>;
 export type UpdatePostInput = z.infer<typeof updatePostSchema>;
@@ -128,18 +159,27 @@ export function resolvePostTransition(
   switch (action) {
     case "submit_review":
       return currentStatus === "draft" ? "in_review" : null;
+    case "schedule":
+      return currentStatus === "draft" || currentStatus === "in_review"
+        ? "scheduled"
+        : null;
     case "publish":
       return currentStatus === "draft" ||
         currentStatus === "in_review" ||
+        currentStatus === "scheduled" ||
         currentStatus === "archived"
         ? "published"
         : null;
     case "unpublish":
-      return currentStatus === "published" ? "draft" : null;
+      return currentStatus === "published" || currentStatus === "scheduled"
+        ? "draft"
+        : null;
     case "archive":
       return currentStatus !== "archived" ? "archived" : null;
     case "restore_draft":
-      return currentStatus === "in_review" || currentStatus === "archived"
+      return currentStatus === "in_review" ||
+        currentStatus === "scheduled" ||
+        currentStatus === "archived"
         ? "draft"
         : null;
   }

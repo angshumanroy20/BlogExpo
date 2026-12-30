@@ -1,14 +1,18 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -106,8 +110,7 @@ export const verification = pgTable(
 
 /**
  * Root tenant table (also mapped to Better Auth `organization` model).
- * Every tenant-owned table must reference `sites.id` via a non-null `site_id`
- * foreign key and scope all queries by it.
+ * Every tenant-owned table references `sites.id` via a non-null `site_id` FK.
  */
 export const sites = pgTable("sites", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -117,6 +120,7 @@ export const sites = pgTable("sites", {
   metadata: text("metadata"),
   tagline: text("tagline"),
   accentColor: text("accent_color").default("#18181b"),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
@@ -150,6 +154,10 @@ export const siteMembers = pgTable(
       table.userId,
     ),
     index("site_members_user_id_idx").on(table.userId),
+    check(
+      "site_members_role_check",
+      sql`${table.role} IN ('owner', 'admin', 'editor', 'author')`,
+    ),
   ],
 );
 
@@ -213,7 +221,58 @@ export const auditLogs = pgTable(
       .defaultNow()
       .notNull(),
   },
-  (table) => [index("audit_logs_site_created_idx").on(table.siteId, table.createdAt)],
+  (table) => [
+    index("audit_logs_site_created_idx").on(table.siteId, table.createdAt),
+  ],
+);
+
+/**
+ * Tenant-scoped uploaded media assets (S3 keys scoped under sites/{site_id}/...).
+ */
+export const media = pgTable(
+  "media",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    uploadedByUserId: uuid("uploaded_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    storageKey: text("storage_key").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    altText: text("alt_text").notNull().default(""),
+    status: text("status").notNull().default("pending"),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    unique("media_site_id_id_uidx").on(table.siteId, table.id),
+    uniqueIndex("media_storage_key_uidx").on(table.storageKey),
+    index("media_site_status_created_idx").on(
+      table.siteId,
+      table.status,
+      table.createdAt,
+    ),
+    check(
+      "media_status_check",
+      sql`${table.status} IN ('pending', 'ready', 'failed')`,
+    ),
+    check("media_size_positive_check", sql`${table.sizeBytes} > 0`),
+    check(
+      "media_mime_check",
+      sql`${table.mimeType} IN ('image/jpeg', 'image/png', 'image/webp', 'image/avif')`,
+    ),
+  ],
 );
 
 /**
@@ -226,20 +285,26 @@ export const posts = pgTable(
     siteId: uuid("site_id")
       .notNull()
       .references(() => sites.id, { onDelete: "cascade" }),
-    authorId: uuid("author_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
     title: text("title").notNull(),
     slug: text("slug").notNull(),
     excerpt: text("excerpt"),
     contentJson: jsonb("content_json").$type<TiptapDoc>().notNull(),
     status: text("status").notNull().default("draft"),
+    coverMediaId: uuid("cover_media_id"),
     coverImageUrl: text("cover_image_url"),
     coverImageAlt: text("cover_image_alt"),
     seoTitle: text("seo_title"),
     seoDescription: text("seo_description"),
+    canonicalUrl: text("canonical_url"),
+    ogImageMediaId: uuid("og_image_media_id"),
+    noIndex: boolean("no_index").notNull().default(false),
     readingTimeMinutes: integer("reading_time_minutes").notNull().default(1),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
     publishedAt: timestamp("published_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -249,17 +314,385 @@ export const posts = pgTable(
       .notNull(),
   },
   (table) => [
-    uniqueIndex("posts_site_slug_uidx").on(table.siteId, table.slug),
-    index("posts_site_status_published_idx").on(
-      table.siteId,
-      table.status,
-      table.publishedAt,
-    ),
+    unique("posts_site_id_id_uidx").on(table.siteId, table.id),
+    uniqueIndex("posts_site_slug_active_uidx")
+      .on(table.siteId, table.slug)
+      .where(sql`${table.deletedAt} IS NULL`),
+    index("posts_site_status_published_idx")
+      .on(table.siteId, table.status, table.publishedAt)
+      .where(sql`${table.deletedAt} IS NULL`),
+    index("posts_site_scheduled_idx")
+      .on(table.status, table.scheduledAt)
+      .where(sql`${table.status} = 'scheduled' AND ${table.deletedAt} IS NULL`),
     index("posts_site_author_idx").on(table.siteId, table.authorId),
+    foreignKey({
+      columns: [table.siteId, table.coverMediaId],
+      foreignColumns: [media.siteId, media.id],
+      name: "posts_site_cover_media_fk",
+    }).onDelete("set null"),
+    foreignKey({
+      columns: [table.siteId, table.ogImageMediaId],
+      foreignColumns: [media.siteId, media.id],
+      name: "posts_site_og_media_fk",
+    }).onDelete("set null"),
     check(
       "posts_status_check",
-      sql`${table.status} IN ('draft', 'in_review', 'published', 'archived')`,
+      sql`${table.status} IN ('draft', 'in_review', 'scheduled', 'published', 'archived')`,
     ),
+    check(
+      "posts_scheduled_at_check",
+      sql`${table.status} <> 'scheduled' OR ${table.scheduledAt} IS NOT NULL`,
+    ),
+    check(
+      "posts_published_at_check",
+      sql`${table.status} <> 'published' OR ${table.publishedAt} IS NOT NULL`,
+    ),
+  ],
+);
+
+/**
+ * Tenant-scoped static pages (About, Contact, Terms, Privacy).
+ */
+export const pages = pgTable(
+  "pages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    title: text("title").notNull(),
+    slug: text("slug").notNull(),
+    contentJson: jsonb("content_json").$type<TiptapDoc>().notNull(),
+    status: text("status").notNull().default("draft"),
+    coverMediaId: uuid("cover_media_id"),
+    showInNav: boolean("show_in_nav").notNull().default(false),
+    navOrder: integer("nav_order").notNull().default(0),
+    seoTitle: text("seo_title"),
+    seoDescription: text("seo_description"),
+    canonicalUrl: text("canonical_url"),
+    noIndex: boolean("no_index").notNull().default(false),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    unique("pages_site_id_id_uidx").on(table.siteId, table.id),
+    uniqueIndex("pages_site_slug_active_uidx")
+      .on(table.siteId, table.slug)
+      .where(sql`${table.deletedAt} IS NULL`),
+    index("pages_site_nav_idx").on(
+      table.siteId,
+      table.showInNav,
+      table.navOrder,
+    ),
+    index("pages_site_status_idx").on(table.siteId, table.status),
+    foreignKey({
+      columns: [table.siteId, table.coverMediaId],
+      foreignColumns: [media.siteId, media.id],
+      name: "pages_site_cover_media_fk",
+    }).onDelete("set null"),
+    check(
+      "pages_status_check",
+      sql`${table.status} IN ('draft', 'published', 'archived')`,
+    ),
+  ],
+);
+
+/**
+ * Revisions for posts and pages with composite tenant-scoped FKs.
+ */
+export const revisions = pgTable(
+  "revisions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    postId: uuid("post_id"),
+    pageId: uuid("page_id"),
+    version: integer("version").notNull(),
+    editorUserId: uuid("editor_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    title: text("title").notNull(),
+    slug: text("slug").notNull(),
+    excerpt: text("excerpt"),
+    contentJson: jsonb("content_json").$type<TiptapDoc>().notNull(),
+    changeSummary: text("change_summary"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("revisions_site_post_version_uidx")
+      .on(table.siteId, table.postId, table.version)
+      .where(sql`${table.postId} IS NOT NULL`),
+    uniqueIndex("revisions_site_page_version_uidx")
+      .on(table.siteId, table.pageId, table.version)
+      .where(sql`${table.pageId} IS NOT NULL`),
+    index("revisions_site_post_created_idx").on(
+      table.siteId,
+      table.postId,
+      table.createdAt,
+    ),
+    index("revisions_site_page_created_idx").on(
+      table.siteId,
+      table.pageId,
+      table.createdAt,
+    ),
+    foreignKey({
+      columns: [table.siteId, table.postId],
+      foreignColumns: [posts.siteId, posts.id],
+      name: "revisions_site_post_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.siteId, table.pageId],
+      foreignColumns: [pages.siteId, pages.id],
+      name: "revisions_site_page_fk",
+    }).onDelete("cascade"),
+    check(
+      "revisions_exactly_one_target_check",
+      sql`(CASE WHEN ${table.postId} IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN ${table.pageId} IS NOT NULL THEN 1 ELSE 0 END) = 1`,
+    ),
+    check("revisions_version_positive_check", sql`${table.version} >= 1`),
+  ],
+);
+
+/**
+ * Per-site categories and post_categories join table.
+ */
+export const categories = pgTable(
+  "categories",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    parentId: uuid("parent_id").references((): AnyPgColumn => categories.id, {
+      onDelete: "set null",
+    }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    description: text("description"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    unique("categories_site_id_id_uidx").on(table.siteId, table.id),
+    uniqueIndex("categories_site_slug_uidx").on(table.siteId, table.slug),
+    index("categories_site_parent_idx").on(table.siteId, table.parentId),
+  ],
+);
+
+export const postCategories = pgTable(
+  "post_categories",
+  {
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    postId: uuid("post_id").notNull(),
+    categoryId: uuid("category_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.siteId, table.postId, table.categoryId] }),
+    index("post_categories_site_category_idx").on(
+      table.siteId,
+      table.categoryId,
+    ),
+    foreignKey({
+      columns: [table.siteId, table.postId],
+      foreignColumns: [posts.siteId, posts.id],
+      name: "post_categories_site_post_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.siteId, table.categoryId],
+      foreignColumns: [categories.siteId, categories.id],
+      name: "post_categories_site_category_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Per-site tags and post_tags join table.
+ */
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique("tags_site_id_id_uidx").on(table.siteId, table.id),
+    uniqueIndex("tags_site_slug_uidx").on(table.siteId, table.slug),
+  ],
+);
+
+export const postTags = pgTable(
+  "post_tags",
+  {
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    postId: uuid("post_id").notNull(),
+    tagId: uuid("tag_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.siteId, table.postId, table.tagId] }),
+    index("post_tags_site_tag_idx").on(table.siteId, table.tagId),
+    foreignKey({
+      columns: [table.siteId, table.postId],
+      foreignColumns: [posts.siteId, posts.id],
+      name: "post_tags_site_post_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.siteId, table.tagId],
+      foreignColumns: [tags.siteId, tags.id],
+      name: "post_tags_site_tag_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Plain-text comments on posts (schema-ready; UI postponed in SPEC.md).
+ */
+export const comments = pgTable(
+  "comments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    postId: uuid("post_id").notNull(),
+    parentId: uuid("parent_id").references((): AnyPgColumn => comments.id, {
+      onDelete: "cascade",
+    }),
+    authorUserId: uuid("author_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    authorName: text("author_name").notNull(),
+    authorEmail: text("author_email"),
+    body: text("body").notNull(),
+    status: text("status").notNull().default("pending"),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("comments_site_post_status_created_idx")
+      .on(table.siteId, table.postId, table.status, table.createdAt)
+      .where(sql`${table.deletedAt} IS NULL`),
+    index("comments_site_status_created_idx").on(
+      table.siteId,
+      table.status,
+      table.createdAt,
+    ),
+    foreignKey({
+      columns: [table.siteId, table.postId],
+      foreignColumns: [posts.siteId, posts.id],
+      name: "comments_site_post_fk",
+    }).onDelete("cascade"),
+    check(
+      "comments_status_check",
+      sql`${table.status} IN ('pending', 'approved', 'spam')`,
+    ),
+  ],
+);
+
+/**
+ * Newsletter subscribers storing hashed tokens only (schema-ready; UI postponed in SPEC.md).
+ */
+export const subscribers = pgTable(
+  "subscribers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    name: text("name"),
+    status: text("status").notNull().default("pending"),
+    verificationTokenHash: text("verification_token_hash"),
+    unsubscribeTokenHash: text("unsubscribe_token_hash").notNull(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    unsubscribedAt: timestamp("unsubscribed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("subscribers_site_email_uidx").on(table.siteId, table.email),
+    index("subscribers_site_status_idx").on(table.siteId, table.status),
+    check(
+      "subscribers_status_check",
+      sql`${table.status} IN ('pending', 'active', 'unsubscribed', 'bounced')`,
+    ),
+  ],
+);
+
+/**
+ * Per-site HTTP redirects for SEO-safe slug migrations.
+ */
+export const redirects = pgTable(
+  "redirects",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    fromPath: text("from_path").notNull(),
+    toPath: text("to_path").notNull(),
+    statusCode: integer("status_code").notNull().default(301),
+    hitCount: bigint("hit_count", { mode: "number" }).notNull().default(0),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("redirects_site_from_path_uidx").on(
+      table.siteId,
+      table.fromPath,
+    ),
+    index("redirects_site_active_idx").on(table.siteId, table.isActive),
+    check(
+      "redirects_status_code_check",
+      sql`${table.statusCode} IN (301, 302, 307, 308)`,
+    ),
+    check("redirects_from_path_slash_check", sql`${table.fromPath} LIKE '/%'`),
   ],
 );
 
@@ -269,5 +702,13 @@ export type NewSite = typeof sites.$inferInsert;
 export type SiteMember = typeof siteMembers.$inferSelect;
 export type SiteInvitation = typeof siteInvitations.$inferSelect;
 export type AuditLog = typeof auditLogs.$inferSelect;
+export type Media = typeof media.$inferSelect;
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;
+export type Page = typeof pages.$inferSelect;
+export type Revision = typeof revisions.$inferSelect;
+export type Category = typeof categories.$inferSelect;
+export type Tag = typeof tags.$inferSelect;
+export type Comment = typeof comments.$inferSelect;
+export type Subscriber = typeof subscribers.$inferSelect;
+export type Redirect = typeof redirects.$inferSelect;

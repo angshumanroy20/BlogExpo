@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { auditLogs, posts, user } from "@/db/schema";
 import { AuthorizationError, requirePermission } from "@/lib/authz";
 import { HttpError } from "@/lib/http";
@@ -18,23 +18,28 @@ import {
 export interface PostListItem {
   id: string;
   siteId: string;
-  authorId: string;
+  authorId: string | null;
   authorName: string;
   title: string;
   slug: string;
   excerpt: string | null;
   status: PostStatus;
   readingTimeMinutes: number;
+  scheduledAt: Date | null;
   publishedAt: Date | null;
   updatedAt: Date;
 }
 
 export interface PostDetail extends PostListItem {
   contentJson: TiptapDoc;
+  coverMediaId: string | null;
   coverImageUrl: string | null;
   coverImageAlt: string | null;
   seoTitle: string | null;
   seoDescription: string | null;
+  canonicalUrl: string | null;
+  ogImageMediaId: string | null;
+  noIndex: boolean;
   createdAt: Date;
 }
 
@@ -48,12 +53,18 @@ export interface PublicPostDetail {
   coverImageAlt: string | null;
   seoTitle: string | null;
   seoDescription: string | null;
+  canonicalUrl: string | null;
+  noIndex: boolean;
   readingTimeMinutes: number;
   authorName: string;
   publishedAt: Date | null;
 }
 
-function normalizeNullableString(value: string | null | undefined): string | null {
+const DELETED_AUTHOR_LABEL = "Deleted author";
+
+function normalizeNullableString(
+  value: string | null | undefined,
+): string | null {
   if (value === undefined || value === null) {
     return null;
   }
@@ -70,9 +81,8 @@ export async function listSitePosts(
   const ctx = await requireSiteContext(db, siteId, userId);
   requirePermission(ctx, "site:read_private");
 
-  const conditions = [eq(posts.siteId, ctx.siteId)];
+  const conditions = [eq(posts.siteId, ctx.siteId), isNull(posts.deletedAt)];
   if (ctx.role === "author") {
-    // Authors only see their own drafts/posts in the management list.
     conditions.push(eq(posts.authorId, ctx.userId));
   }
   if (statusFilter) {
@@ -90,16 +100,25 @@ export async function listSitePosts(
       excerpt: posts.excerpt,
       status: posts.status,
       readingTimeMinutes: posts.readingTimeMinutes,
+      scheduledAt: posts.scheduledAt,
       publishedAt: posts.publishedAt,
       updatedAt: posts.updatedAt,
     })
     .from(posts)
-    .innerJoin(user, eq(posts.authorId, user.id))
+    .leftJoin(user, eq(posts.authorId, user.id))
     .where(and(...conditions))
     .orderBy(desc(posts.updatedAt));
 
   return rows.flatMap((row) =>
-    isPostStatus(row.status) ? [{ ...row, status: row.status }] : [],
+    isPostStatus(row.status)
+      ? [
+          {
+            ...row,
+            authorName: row.authorName ?? DELETED_AUTHOR_LABEL,
+            status: row.status,
+          },
+        ]
+      : [],
   );
 }
 
@@ -122,18 +141,29 @@ export async function getSitePostById(
       excerpt: posts.excerpt,
       contentJson: posts.contentJson,
       status: posts.status,
+      coverMediaId: posts.coverMediaId,
       coverImageUrl: posts.coverImageUrl,
       coverImageAlt: posts.coverImageAlt,
       seoTitle: posts.seoTitle,
       seoDescription: posts.seoDescription,
+      canonicalUrl: posts.canonicalUrl,
+      ogImageMediaId: posts.ogImageMediaId,
+      noIndex: posts.noIndex,
       readingTimeMinutes: posts.readingTimeMinutes,
+      scheduledAt: posts.scheduledAt,
       publishedAt: posts.publishedAt,
       createdAt: posts.createdAt,
       updatedAt: posts.updatedAt,
     })
     .from(posts)
-    .innerJoin(user, eq(posts.authorId, user.id))
-    .where(and(eq(posts.id, postId), eq(posts.siteId, ctx.siteId)))
+    .leftJoin(user, eq(posts.authorId, user.id))
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
     .limit(1);
 
   const row = rows[0];
@@ -142,11 +172,14 @@ export async function getSitePostById(
   }
 
   if (row.status !== "published") {
-    requirePermission(ctx, "post:read_drafts", { ownerUserId: row.authorId });
+    requirePermission(ctx, "post:read_drafts", {
+      ownerUserId: row.authorId ?? undefined,
+    });
   }
 
   return {
     ...row,
+    authorName: row.authorName ?? DELETED_AUTHOR_LABEL,
     status: row.status,
   };
 }
@@ -174,10 +207,14 @@ export async function createSitePost(
         excerpt: normalizeNullableString(input.excerpt),
         contentJson: input.contentJson,
         status: "draft",
+        coverMediaId: input.coverMediaId ?? null,
         coverImageUrl: normalizeNullableString(input.coverImageUrl),
         coverImageAlt: normalizeNullableString(input.coverImageAlt),
         seoTitle: normalizeNullableString(input.seoTitle),
         seoDescription: normalizeNullableString(input.seoDescription),
+        canonicalUrl: normalizeNullableString(input.canonicalUrl),
+        ogImageMediaId: input.ogImageMediaId ?? null,
+        noIndex: input.noIndex ?? false,
         readingTimeMinutes,
       })
       .returning();
@@ -204,7 +241,7 @@ export async function createSitePost(
 
     return {
       ...post,
-      authorName: authorRows[0]?.name ?? "Unknown",
+      authorName: authorRows[0]?.name ?? DELETED_AUTHOR_LABEL,
       status: "draft",
     };
   });
@@ -232,7 +269,13 @@ export async function updateSitePost(
       updatedAt: posts.updatedAt,
     })
     .from(posts)
-    .where(and(eq(posts.id, postId), eq(posts.siteId, ctx.siteId)))
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
     .limit(1);
 
   const existing = existingRows[0];
@@ -241,7 +284,7 @@ export async function updateSitePost(
   }
 
   requirePermission(ctx, "post:update", {
-    ownerUserId: existing.authorId,
+    ownerUserId: existing.authorId ?? undefined,
     isDraft: existing.status === "draft",
   });
 
@@ -274,6 +317,9 @@ export async function updateSitePost(
     patch.contentJson = input.contentJson;
     patch.readingTimeMinutes = calculateReadingTimeMinutes(input.contentJson);
   }
+  if (input.coverMediaId !== undefined) {
+    patch.coverMediaId = input.coverMediaId ?? null;
+  }
   if (input.coverImageUrl !== undefined) {
     patch.coverImageUrl = normalizeNullableString(input.coverImageUrl);
   }
@@ -286,11 +332,26 @@ export async function updateSitePost(
   if (input.seoDescription !== undefined) {
     patch.seoDescription = normalizeNullableString(input.seoDescription);
   }
+  if (input.canonicalUrl !== undefined) {
+    patch.canonicalUrl = normalizeNullableString(input.canonicalUrl);
+  }
+  if (input.ogImageMediaId !== undefined) {
+    patch.ogImageMediaId = input.ogImageMediaId ?? null;
+  }
+  if (input.noIndex !== undefined) {
+    patch.noIndex = input.noIndex;
+  }
 
   const updated = await db
     .update(posts)
     .set(patch)
-    .where(and(eq(posts.id, postId), eq(posts.siteId, ctx.siteId)))
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
     .returning({
       id: posts.id,
       slug: posts.slug,
@@ -312,7 +373,14 @@ export async function transitionSitePostStatus(
   userId: string | null | undefined,
   postId: string,
   action: PostTransitionAction,
-): Promise<{ id: string; status: PostStatus; publishedAt: Date | null; updatedAt: Date }> {
+  scheduledAtIso?: string,
+): Promise<{
+  id: string;
+  status: PostStatus;
+  scheduledAt: Date | null;
+  publishedAt: Date | null;
+  updatedAt: Date;
+}> {
   const ctx = await requireSiteContext(db, siteId, userId);
 
   const existingRows = await db
@@ -320,10 +388,17 @@ export async function transitionSitePostStatus(
       id: posts.id,
       authorId: posts.authorId,
       status: posts.status,
+      scheduledAt: posts.scheduledAt,
       publishedAt: posts.publishedAt,
     })
     .from(posts)
-    .where(and(eq(posts.id, postId), eq(posts.siteId, ctx.siteId)))
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
     .limit(1);
 
   const existing = existingRows[0];
@@ -333,9 +408,13 @@ export async function transitionSitePostStatus(
 
   if (action === "submit_review") {
     requirePermission(ctx, "post:submit_review", {
-      ownerUserId: existing.authorId,
+      ownerUserId: existing.authorId ?? undefined,
     });
-  } else if (action === "publish" || action === "unpublish") {
+  } else if (
+    action === "publish" ||
+    action === "unpublish" ||
+    action === "schedule"
+  ) {
     requirePermission(ctx, "post:publish");
   } else if (action === "archive") {
     requirePermission(ctx, "post:archive");
@@ -356,6 +435,20 @@ export async function transitionSitePostStatus(
     );
   }
 
+  let nextScheduledAt: Date | null = existing.scheduledAt;
+  if (nextStatus === "scheduled") {
+    if (!scheduledAtIso) {
+      throw new HttpError(400, "scheduledAt is required when scheduling a post");
+    }
+    const parsedDate = new Date(scheduledAtIso);
+    if (Number.isNaN(parsedDate.getTime())) {
+      throw new HttpError(400, "Invalid scheduledAt timestamp");
+    }
+    nextScheduledAt = parsedDate;
+  } else {
+    nextScheduledAt = null;
+  }
+
   const nextPublishedAt =
     nextStatus === "published"
       ? (existing.publishedAt ?? new Date())
@@ -366,13 +459,21 @@ export async function transitionSitePostStatus(
       .update(posts)
       .set({
         status: nextStatus,
+        scheduledAt: nextScheduledAt,
         publishedAt: nextPublishedAt,
         updatedAt: new Date(),
       })
-      .where(and(eq(posts.id, postId), eq(posts.siteId, ctx.siteId)))
+      .where(
+        and(
+          eq(posts.id, postId),
+          eq(posts.siteId, ctx.siteId),
+          isNull(posts.deletedAt),
+        ),
+      )
       .returning({
         id: posts.id,
         status: posts.status,
+        scheduledAt: posts.scheduledAt,
         publishedAt: posts.publishedAt,
         updatedAt: posts.updatedAt,
       });
@@ -397,12 +498,16 @@ export async function transitionSitePostStatus(
     return {
       id: row.id,
       status: nextStatus,
+      scheduledAt: row.scheduledAt,
       publishedAt: row.publishedAt,
       updatedAt: row.updatedAt,
     };
   });
 }
 
+/**
+ * Soft-deletes a post (sets `deleted_at`) so slugs can be reused and history preserved.
+ */
 export async function deleteSitePost(
   db: AppDb,
   siteId: string,
@@ -419,7 +524,13 @@ export async function deleteSitePost(
       slug: posts.slug,
     })
     .from(posts)
-    .where(and(eq(posts.id, postId), eq(posts.siteId, ctx.siteId)))
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
     .limit(1);
 
   const existing = existingRows[0];
@@ -428,19 +539,27 @@ export async function deleteSitePost(
   }
 
   requirePermission(ctx, "post:delete", {
-    ownerUserId: existing.authorId,
+    ownerUserId: existing.authorId ?? undefined,
     isDraft: existing.status === "draft",
   });
 
+  const deletedAt = new Date();
   return db.transaction(async (tx) => {
     await tx
-      .delete(posts)
-      .where(and(eq(posts.id, postId), eq(posts.siteId, ctx.siteId)));
+      .update(posts)
+      .set({ deletedAt, updatedAt: deletedAt })
+      .where(
+        and(
+          eq(posts.id, postId),
+          eq(posts.siteId, ctx.siteId),
+          isNull(posts.deletedAt),
+        ),
+      );
 
     await tx.insert(auditLogs).values({
       siteId: ctx.siteId,
       actorUserId: ctx.userId,
-      action: "post.deleted",
+      action: "post.soft_deleted",
       targetType: "post",
       targetId: postId,
       metadata: { slug: existing.slug, previousStatus: existing.status },
@@ -457,7 +576,7 @@ export async function listPublishedPostsBySiteId(
 ): Promise<Omit<PublicPostDetail, "contentJson">[]> {
   const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 50);
 
-  return db
+  const rows = await db
     .select({
       id: posts.id,
       title: posts.title,
@@ -467,15 +586,28 @@ export async function listPublishedPostsBySiteId(
       coverImageAlt: posts.coverImageAlt,
       seoTitle: posts.seoTitle,
       seoDescription: posts.seoDescription,
+      canonicalUrl: posts.canonicalUrl,
+      noIndex: posts.noIndex,
       readingTimeMinutes: posts.readingTimeMinutes,
       authorName: user.name,
       publishedAt: posts.publishedAt,
     })
     .from(posts)
-    .innerJoin(user, eq(posts.authorId, user.id))
-    .where(and(eq(posts.siteId, siteId), eq(posts.status, "published")))
+    .leftJoin(user, eq(posts.authorId, user.id))
+    .where(
+      and(
+        eq(posts.siteId, siteId),
+        eq(posts.status, "published"),
+        isNull(posts.deletedAt),
+      ),
+    )
     .orderBy(desc(posts.publishedAt))
     .limit(safeLimit);
+
+  return rows.map((row) => ({
+    ...row,
+    authorName: row.authorName ?? DELETED_AUTHOR_LABEL,
+  }));
 }
 
 export async function getPublishedPostBySlug(
@@ -494,20 +626,30 @@ export async function getPublishedPostBySlug(
       coverImageAlt: posts.coverImageAlt,
       seoTitle: posts.seoTitle,
       seoDescription: posts.seoDescription,
+      canonicalUrl: posts.canonicalUrl,
+      noIndex: posts.noIndex,
       readingTimeMinutes: posts.readingTimeMinutes,
       authorName: user.name,
       publishedAt: posts.publishedAt,
     })
     .from(posts)
-    .innerJoin(user, eq(posts.authorId, user.id))
+    .leftJoin(user, eq(posts.authorId, user.id))
     .where(
       and(
         eq(posts.siteId, siteId),
         eq(posts.slug, slug.trim().toLowerCase()),
         eq(posts.status, "published"),
+        isNull(posts.deletedAt),
       ),
     )
     .limit(1);
 
-  return rows[0] ?? null;
+  const row = rows[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    ...row,
+    authorName: row.authorName ?? DELETED_AUTHOR_LABEL,
+  };
 }

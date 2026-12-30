@@ -38,6 +38,7 @@ export async function POST(
       session.user.id,
       validPostId,
       input.action,
+      input.scheduledAt,
     );
     return NextResponse.json({ post }, { status: 200 });
   } catch (error) {
