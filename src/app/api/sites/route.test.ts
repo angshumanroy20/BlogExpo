@@ -27,6 +27,12 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/db", () => ({
   getDb: getDbMock,
 }));
+vi.mock("@/env", () => ({
+  getEnv: () => ({ APP_URL: "http://localhost:3000" }),
+}));
+vi.mock("@/lib/email", () => ({
+  sendTransactionalEmail: vi.fn(async () => undefined),
+}));
 vi.mock("@/lib/sites/repository", () => ({
   listUserSites: listUserSitesMock,
   createSiteWithOwner: createSiteWithOwnerMock,

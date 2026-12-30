@@ -76,14 +76,19 @@ export function TeamManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
-      const body = (await response.json()) as { error?: string };
+      const body = (await response.json()) as {
+        inviteUrl?: string;
+        error?: string;
+      };
       if (!response.ok) {
         setError(body.error ?? "Unable to create invitation");
         return;
       }
       setEmail("");
       setMessage(
-        "Invitation recorded. Email delivery will be enabled once an email provider is configured.",
+        body.inviteUrl
+          ? `Invitation created. Share link: ${body.inviteUrl}`
+          : "Invitation created.",
       );
       router.refresh();
     } catch {
@@ -91,6 +96,26 @@ export function TeamManager({
     } finally {
       setPending(false);
     }
+  }
+
+  async function handleRoleChange(
+    memberId: string,
+    nextRole: AssignableNonOwnerRole,
+  ) {
+    setError(null);
+    setMessage(null);
+    const response = await fetch(`/api/sites/${siteId}/members/${memberId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: nextRole }),
+    });
+    const body = (await response.json()) as { error?: string };
+    if (!response.ok) {
+      setError(body.error ?? "Unable to update role");
+      return;
+    }
+    setMessage("Member role updated.");
+    router.refresh();
   }
 
   async function handleRemove(memberId: string) {
@@ -102,6 +127,21 @@ export function TeamManager({
     const body = (await response.json()) as { error?: string };
     if (!response.ok) {
       setError(body.error ?? "Unable to remove member");
+      return;
+    }
+    router.refresh();
+  }
+
+  async function handleCancelInvitation(invitationId: string) {
+    setError(null);
+    setMessage(null);
+    const response = await fetch(
+      `/api/sites/${siteId}/invitations/${invitationId}`,
+      { method: "DELETE" },
+    );
+    const body = (await response.json()) as { error?: string };
+    if (!response.ok) {
+      setError(body.error ?? "Unable to cancel invitation");
       return;
     }
     router.refresh();
@@ -125,36 +165,63 @@ export function TeamManager({
           </p>
         ) : null}
         {message ? (
-          <p className="rounded-md bg-muted px-3 py-2 text-sm">{message}</p>
+          <p className="break-all rounded-md bg-muted px-3 py-2 text-sm">
+            {message}
+          </p>
         ) : null}
 
         <ul className="divide-y divide-border rounded-md border border-border">
-          {members.map((member) => (
-            <li
-              key={member.id}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-            >
-              <div>
-                <p className="text-sm font-medium">{member.name}</p>
-                <p className="text-xs text-muted-foreground">{member.email}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Badge variant="secondary" className="capitalize">
-                  {member.role}
-                </Badge>
-                {canManageTargetRole(actorRole, member.role) ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleRemove(member.id)}
-                  >
-                    Remove
-                  </Button>
-                ) : null}
-              </div>
-            </li>
-          ))}
+          {members.map((member) => {
+            const manageable = canManageTargetRole(actorRole, member.role);
+            return (
+              <li
+                key={member.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <div>
+                  <p className="text-sm font-medium">{member.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {member.email}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {manageable ? (
+                    <select
+                      aria-label={`Role for ${member.name}`}
+                      value={member.role}
+                      onChange={(event) =>
+                        handleRoleChange(
+                          member.id,
+                          event.target.value as AssignableNonOwnerRole,
+                        )
+                      }
+                      className="flex h-7 rounded-md border border-input bg-background px-2 text-xs capitalize outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >
+                      {assignableRoles.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <Badge variant="secondary" className="capitalize">
+                      {member.role}
+                    </Badge>
+                  )}
+                  {manageable ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleRemove(member.id)}
+                    >
+                      Remove
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
         </ul>
 
         {canInvite ? (
@@ -197,12 +264,12 @@ export function TeamManager({
 
         {canInvite && invitations.length > 0 ? (
           <div className="space-y-2">
-            <h3 className="text-sm font-medium">Pending invitations</h3>
+            <h3 className="text-sm font-medium">Invitations</h3>
             <ul className="divide-y divide-border rounded-md border border-border">
               {invitations.map((invitation) => (
                 <li
                   key={invitation.id}
-                  className="flex items-center justify-between px-4 py-2 text-sm"
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
                 >
                   <span>{invitation.email}</span>
                   <div className="flex items-center gap-2">
@@ -212,6 +279,16 @@ export function TeamManager({
                     <span className="text-xs text-muted-foreground capitalize">
                       {invitation.status}
                     </span>
+                    {invitation.status === "pending" ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => handleCancelInvitation(invitation.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : null}
                   </div>
                 </li>
               ))}

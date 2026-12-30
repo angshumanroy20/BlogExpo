@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { getServerSession } from "@/lib/auth";
+import { hasSitePermission } from "@/lib/authz";
 import { handleApiError } from "@/lib/http";
 import {
   listPendingSiteInvitations,
@@ -24,8 +25,12 @@ export async function GET(
 
     const members = await listSiteMembers(db, validSiteId, session?.user.id);
     const caller = members.find((m) => m.userId === session?.user.id);
-    const canViewInvitations =
-      caller?.role === "owner" || caller?.role === "admin";
+    const canViewInvitations = caller
+      ? hasSitePermission(
+          { userId: caller.userId, siteId: validSiteId, role: caller.role },
+          "member:invite",
+        )
+      : false;
     const invitations = canViewInvitations
       ? await listPendingSiteInvitations(db, validSiteId, session?.user.id)
       : [];

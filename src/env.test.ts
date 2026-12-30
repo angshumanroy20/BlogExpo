@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseEnv } from "./env";
+import {
+  isEmailVerificationRequired,
+  isGoogleAuthConfigured,
+  parseEnv,
+} from "./env";
 
 const VALID_SECRET = "a".repeat(32);
 
@@ -83,5 +87,41 @@ describe("parseEnv", () => {
         BETTER_AUTH_SECRET: VALID_SECRET,
       }),
     ).toThrow(/NODE_ENV/);
+  });
+
+  it("requires paired Google OAuth and Resend email env vars", () => {
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: VALID_SECRET,
+        GOOGLE_CLIENT_ID: "client-id-only",
+      }),
+    ).toThrow(/GOOGLE_CLIENT_SECRET/);
+
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: VALID_SECRET,
+        RESEND_API_KEY: "re_placeholder_only",
+      }),
+    ).toThrow(/EMAIL_FROM/);
+
+    const configured = parseEnv({
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+      BETTER_AUTH_SECRET: VALID_SECRET,
+      GOOGLE_CLIENT_ID: "id",
+      GOOGLE_CLIENT_SECRET: "secret",
+      RESEND_API_KEY: "re_key",
+      EMAIL_FROM: "noreply@example.test",
+    });
+    expect(isGoogleAuthConfigured(configured)).toBe(true);
+    expect(isEmailVerificationRequired(configured)).toBe(true);
+
+    const localDefaults = parseEnv({
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+      BETTER_AUTH_SECRET: VALID_SECRET,
+    });
+    expect(isGoogleAuthConfigured(localDefaults)).toBe(false);
+    expect(isEmailVerificationRequired(localDefaults)).toBe(false);
   });
 });

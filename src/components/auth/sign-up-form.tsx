@@ -15,8 +15,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
 import { signUpSchema } from "@/lib/sites/validation";
+import { GoogleSignInButton } from "./google-sign-in-button";
 
-export function SignUpForm() {
+export function SignUpForm({
+  googleEnabled = false,
+  verificationRequired = false,
+}: {
+  googleEnabled?: boolean;
+  verificationRequired?: boolean;
+}) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -45,6 +52,10 @@ export function SignUpForm() {
         setError(result.error.message ?? "Unable to create account");
         return;
       }
+      if (verificationRequired) {
+        router.push("/verify-email");
+        return;
+      }
       router.push("/dashboard");
       router.refresh();
     } catch {
@@ -57,12 +68,22 @@ export function SignUpForm() {
   return (
     <Card className="w-full max-w-md">
       <CardHeader>
-        <CardTitle>Create your BlogExpo account</CardTitle>
+        <CardTitle>
+          <h1>Create your BlogExpo account</h1>
+        </CardTitle>
         <CardDescription>
           Launch a site and publish your first post in minutes.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        {googleEnabled ? (
+          <>
+            <GoogleSignInButton label="Sign up with Google" />
+            <div className="relative text-center text-xs text-muted-foreground">
+              <span className="bg-card px-2">or sign up with email</span>
+            </div>
+          </>
+        ) : null}
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {error ? (
             <p

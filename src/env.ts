@@ -33,18 +33,61 @@ const httpUrlSchema = z
     { message: "URL must use http:// or https://" },
   );
 
-export const serverEnvSchema = z.object({
-  NODE_ENV: z
-    .enum(["development", "test", "production"])
-    .default("development"),
-  DATABASE_URL: postgresUrlSchema,
-  APP_URL: httpUrlSchema.default("http://localhost:3000"),
-  ROOT_DOMAIN: z.string().min(1).default("localhost:3000"),
-  BETTER_AUTH_SECRET: z
-    .string()
-    .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
-  BETTER_AUTH_URL: httpUrlSchema.optional(),
-});
+const optionalNonEmpty = z
+  .string()
+  .trim()
+  .transform((value) => (value.length > 0 ? value : undefined))
+  .optional();
+
+const booleanFlagSchema = z
+  .enum(["true", "false", "1", "0"])
+  .transform((value) => value === "true" || value === "1")
+  .optional();
+
+export const serverEnvSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
+    DATABASE_URL: postgresUrlSchema,
+    APP_URL: httpUrlSchema.default("http://localhost:3000"),
+    ROOT_DOMAIN: z.string().min(1).default("localhost:3000"),
+    BETTER_AUTH_SECRET: z
+      .string()
+      .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
+    BETTER_AUTH_URL: httpUrlSchema.optional(),
+    EMAIL_VERIFICATION_REQUIRED: booleanFlagSchema,
+    GOOGLE_CLIENT_ID: optionalNonEmpty,
+    GOOGLE_CLIENT_SECRET: optionalNonEmpty,
+    RESEND_API_KEY: optionalNonEmpty,
+    EMAIL_FROM: z
+      .string()
+      .trim()
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .optional(),
+  })
+  .superRefine((env, ctx) => {
+    const hasGoogleId = Boolean(env.GOOGLE_CLIENT_ID);
+    const hasGoogleSecret = Boolean(env.GOOGLE_CLIENT_SECRET);
+    if (hasGoogleId !== hasGoogleSecret) {
+      ctx.addIssue({
+        code: "custom",
+        path: [hasGoogleId ? "GOOGLE_CLIENT_SECRET" : "GOOGLE_CLIENT_ID"],
+        message:
+          "Both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together",
+      });
+    }
+
+    const hasResendKey = Boolean(env.RESEND_API_KEY);
+    const hasEmailFrom = Boolean(env.EMAIL_FROM);
+    if (hasResendKey !== hasEmailFrom) {
+      ctx.addIssue({
+        code: "custom",
+        path: [hasResendKey ? "EMAIL_FROM" : "RESEND_API_KEY"],
+        message: "Both RESEND_API_KEY and EMAIL_FROM must be set together",
+      });
+    }
+  });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
@@ -72,4 +115,15 @@ export function getEnv(): ServerEnv {
 
 export function resetEnvCacheForTesting(): void {
   cachedEnv = null;
+}
+
+export function isGoogleAuthConfigured(env: ServerEnv): boolean {
+  return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+}
+
+export function isEmailVerificationRequired(env: ServerEnv): boolean {
+  if (env.EMAIL_VERIFICATION_REQUIRED !== undefined) {
+    return env.EMAIL_VERIFICATION_REQUIRED;
+  }
+  return Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
 }

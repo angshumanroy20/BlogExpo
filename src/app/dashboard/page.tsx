@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { CreateSiteForm } from "@/components/dashboard/create-site-form";
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -37,7 +38,15 @@ async function DashboardContent() {
             Welcome, {session.user.name}
           </h1>
         </div>
-        <SignOutButton />
+        <div className="flex items-center gap-2">
+          <Link
+            href="/settings/security"
+            className={buttonVariants({ variant: "ghost", size: "sm" })}
+          >
+            Security
+          </Link>
+          <SignOutButton />
+        </div>
       </header>
 
       <section className="space-y-4">

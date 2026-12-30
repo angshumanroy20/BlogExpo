@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
+import { getEnv } from "@/env";
 import { getServerSession } from "@/lib/auth";
+import { sendTransactionalEmail } from "@/lib/email";
 import { handleApiError } from "@/lib/http";
+import { authActionRateLimiter, getRequestClientKey } from "@/lib/rate-limit";
 import { createSiteInvitation } from "@/lib/sites/repository";
 import { inviteMemberSchema, siteIdSchema } from "@/lib/sites/validation";
 
@@ -22,6 +25,18 @@ export async function POST(
       );
     }
 
+    const rateKey = `invite:${getRequestClientKey(request, session.user.id)}`;
+    const rate = authActionRateLimiter.check(rateKey, 20, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many invitations. Please wait and try again." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
+      );
+    }
+
     const { siteId } = await params;
     const validSiteId = siteIdSchema.parse(siteId);
     const rawBody: unknown = await request.json().catch(() => null);
@@ -35,7 +50,16 @@ export async function POST(
       input.role,
     );
 
-    return NextResponse.json({ invitation }, { status: 201 });
+    const inviteUrl = `${getEnv().APP_URL}/invitations/${invitation.id}`;
+    await sendTransactionalEmail({
+      to: invitation.email,
+      subject: "You have been invited to collaborate on BlogExpo",
+      text: `You were invited with the role "${invitation.role}".\n\nAccept the invitation here:\n${inviteUrl}\n\nThis link expires in 7 days.`,
+    }).catch(() => {
+      // Do not fail invitation creation if email provider is temporarily unavailable.
+    });
+
+    return NextResponse.json({ invitation, inviteUrl }, { status: 201 });
   } catch (error) {
     return handleApiError(error);
   }

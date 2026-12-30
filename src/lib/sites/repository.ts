@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   auditLogs,
@@ -132,7 +132,7 @@ export async function listUserSites(
     })
     .from(siteMembers)
     .innerJoin(sites, eq(siteMembers.organizationId, sites.id))
-    .where(eq(siteMembers.userId, authedUserId))
+    .where(and(eq(siteMembers.userId, authedUserId), isNull(sites.deletedAt)))
     .orderBy(desc(sites.createdAt));
 
   return rows.flatMap((row) =>
@@ -158,7 +158,7 @@ export async function getSiteBySlugPublic(
       accentColor: sites.accentColor,
     })
     .from(sites)
-    .where(eq(sites.slug, normalized))
+    .where(and(eq(sites.slug, normalized), isNull(sites.deletedAt)))
     .limit(1);
 
   return rows[0] ?? null;
@@ -232,7 +232,7 @@ export async function getSiteDetailsForMember(
       createdAt: sites.createdAt,
     })
     .from(sites)
-    .where(eq(sites.id, ctx.siteId))
+    .where(and(eq(sites.id, ctx.siteId), isNull(sites.deletedAt)))
     .limit(1);
 
   const site = rows[0];
@@ -313,7 +313,7 @@ export async function deleteSiteWithConfirmation(
   const rows = await db
     .select({ id: sites.id, slug: sites.slug })
     .from(sites)
-    .where(eq(sites.id, ctx.siteId))
+    .where(and(eq(sites.id, ctx.siteId), isNull(sites.deletedAt)))
     .limit(1);
 
   const site = rows[0];
@@ -533,6 +533,138 @@ export async function createSiteInvitation(
       ...invitation,
       role,
     };
+  });
+}
+
+export async function cancelSiteInvitation(
+  db: AppDb,
+  siteId: string,
+  actorUserId: string | null | undefined,
+  invitationId: string,
+): Promise<{ canceledInvitationId: string }> {
+  const ctx = await requireSiteContext(db, siteId, actorUserId);
+
+  const rows = await db
+    .select({
+      id: siteInvitations.id,
+      role: siteInvitations.role,
+      status: siteInvitations.status,
+    })
+    .from(siteInvitations)
+    .where(
+      and(
+        eq(siteInvitations.id, invitationId),
+        eq(siteInvitations.organizationId, ctx.siteId),
+      ),
+    )
+    .limit(1);
+
+  const invitation = rows[0];
+  if (!invitation || !isSiteRole(invitation.role)) {
+    throw new HttpError(404, "Invitation not found");
+  }
+  requirePermission(ctx, "member:invite", { targetRole: invitation.role });
+  if (invitation.status !== "pending") {
+    throw new HttpError(409, "Only pending invitations can be canceled");
+  }
+
+  return db.transaction(async (tx) => {
+    await tx
+      .update(siteInvitations)
+      .set({ status: "canceled" })
+      .where(
+        and(
+          eq(siteInvitations.id, invitationId),
+          eq(siteInvitations.organizationId, ctx.siteId),
+        ),
+      );
+
+    await tx.insert(auditLogs).values({
+      siteId: ctx.siteId,
+      actorUserId: ctx.userId,
+      action: "member.invitation_canceled",
+      targetType: "site_invitation",
+      targetId: invitationId,
+      metadata: { role: invitation.role },
+    });
+
+    return { canceledInvitationId: invitationId };
+  });
+}
+
+export async function acceptSiteInvitation(
+  db: AppDb,
+  invitationId: string,
+  userId: string | null | undefined,
+  userEmail: string | null | undefined,
+  now: Date = new Date(),
+): Promise<{ siteId: string; role: SiteRole }> {
+  const authedUserId = requireAuthenticated(userId);
+  if (!userEmail) {
+    throw new AuthorizationError(403, "Verified account email required");
+  }
+
+  const rows = await db
+    .select({
+      id: siteInvitations.id,
+      siteId: siteInvitations.organizationId,
+      email: siteInvitations.email,
+      role: siteInvitations.role,
+      status: siteInvitations.status,
+      expiresAt: siteInvitations.expiresAt,
+    })
+    .from(siteInvitations)
+    .where(eq(siteInvitations.id, invitationId))
+    .limit(1);
+
+  const invitation = rows[0];
+  if (!invitation || !isSiteRole(invitation.role) || invitation.role === "owner") {
+    throw new HttpError(404, "Invitation not found");
+  }
+
+  if (invitation.email.trim().toLowerCase() !== userEmail.trim().toLowerCase()) {
+    throw new AuthorizationError(403, "Invitation does not match your email");
+  }
+
+  if (invitation.status !== "pending") {
+    throw new HttpError(409, "Invitation is no longer active");
+  }
+
+  if (invitation.expiresAt.getTime() <= now.getTime()) {
+    throw new HttpError(400, "Invitation has expired");
+  }
+
+  const invitedRole = invitation.role;
+  return db.transaction(async (tx) => {
+    await tx
+      .insert(siteMembers)
+      .values({
+        organizationId: invitation.siteId,
+        userId: authedUserId,
+        role: invitedRole,
+      })
+      .onConflictDoNothing();
+
+    await tx
+      .update(siteInvitations)
+      .set({ status: "accepted" })
+      .where(
+        and(
+          eq(siteInvitations.id, invitation.id),
+          eq(siteInvitations.organizationId, invitation.siteId),
+        ),
+      );
+
+    await tx.insert(auditLogs).values({
+      siteId: invitation.siteId,
+      actorUserId: authedUserId,
+      action: "member.invitation_accepted",
+      targetType: "site_invitation",
+      targetId: invitation.id,
+      metadata: { role: invitedRole },
+    });
+
+    return { siteId: invitation.siteId, role: invitedRole };
   });
 }
 

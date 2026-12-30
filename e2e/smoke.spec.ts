@@ -52,6 +52,26 @@ test("sign-in and sign-up pages render accessible forms", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("auth recovery and 2FA pages render accessible forms", async ({ page }) => {
+  await page.goto("/forgot-password");
+  await expect(page.getByRole("heading", { name: /forgot password/i })).toBeVisible();
+  await expect(page.getByLabel(/email/i)).toBeVisible();
+
+  await page.goto("/reset-password?token=test");
+  await expect(page.getByRole("heading", { name: /reset password/i })).toBeVisible();
+  await expect(page.getByLabel(/new password/i)).toBeVisible();
+
+  await page.goto("/verify-email");
+  await expect(page.getByRole("heading", { name: /verify your email/i })).toBeVisible();
+  await expect(page.getByLabel(/email/i)).toBeVisible();
+
+  await page.goto("/sign-in/two-factor");
+  await expect(
+    page.getByRole("heading", { name: /two-factor verification/i }),
+  ).toBeVisible();
+  await expect(page.getByLabel(/authentication code/i)).toBeVisible();
+});
+
 test("health endpoint returns structured JSON contract", async ({ request }) => {
   const response = await request.get("/api/health");
   const body = await response.json();
