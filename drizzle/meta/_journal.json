@@ -15,6 +15,13 @@
       "when": 1798655646359,
       "tag": "0001_green_nomad",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798655965325,
+      "tag": "0002_steep_quasar",
+      "breakpoints": true
     }
   ]
 }

@@ -98,12 +98,26 @@ async function SiteDetailContent({
           </div>
           <p className="text-sm text-muted-foreground">{site.slug}</p>
         </div>
-        <Link
-          href="/dashboard"
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-        >
-          Switch site
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href={`/dashboard/sites/${site.id}/posts/new`}
+            className={buttonVariants({ size: "sm" })}
+          >
+            New post
+          </Link>
+          <Link
+            href={`/dashboard/sites/${site.id}/posts`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Manage posts
+          </Link>
+          <Link
+            href="/dashboard"
+            className={buttonVariants({ variant: "ghost", size: "sm" })}
+          >
+            Switch site
+          </Link>
+        </div>
       </header>
 
       <SiteSettingsForm
