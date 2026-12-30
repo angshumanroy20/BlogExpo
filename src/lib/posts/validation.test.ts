@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   createPostSchema,
   derivePostSlug,
+  parseTagsInput,
   resolvePostTransition,
+  syncPostTagsSchema,
   updatePostSchema,
 } from "./validation";
 
@@ -73,5 +75,19 @@ describe("resolvePostTransition", () => {
     expect(resolvePostTransition("published", "publish")).toBeNull();
     expect(resolvePostTransition("draft", "unpublish")).toBeNull();
     expect(resolvePostTransition("archived", "archive")).toBeNull();
+  });
+});
+
+describe("parseTagsInput and syncPostTagsSchema", () => {
+  it("deduplicates tags by slug and trims whitespace", () => {
+    expect(parseTagsInput("Next.js, next-js, Postgres, , Speed")).toEqual([
+      "Next.js",
+      "Postgres",
+      "Speed",
+    ]);
+    expect(syncPostTagsSchema.safeParse({ tags: ["Next.js", "DB"] }).success).toBe(
+      true,
+    );
+    expect(syncPostTagsSchema.safeParse({ tags: [""] }).success).toBe(false);
   });
 });

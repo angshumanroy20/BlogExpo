@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { PostEditorForm } from "@/components/posts/post-editor-form";
@@ -48,24 +47,13 @@ async function NewPostContent({
   }
 
   return (
-    <div className="space-y-6">
-      <header className="space-y-1 border-b border-border pb-4">
-        <Link
-          href={`/dashboard/sites/${site.id}/posts`}
-          className="text-sm text-muted-foreground underline-offset-4 hover:underline"
-        >
-          ← Back to posts
-        </Link>
-        <h1 className="text-2xl font-semibold tracking-tight">New post</h1>
-      </header>
-      <PostEditorForm mode="create" siteId={site.id} canEdit />
-    </div>
+    <PostEditorForm mode="create" siteId={site.id} canEdit />
   );
 }
 
 export default function NewPostPage({ params }: NewPostPageProps) {
   return (
-    <main className="mx-auto max-w-4xl px-6 py-12">
+    <main className="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
       <Suspense
         fallback={
           <p className="text-sm text-muted-foreground">Loading editor...</p>

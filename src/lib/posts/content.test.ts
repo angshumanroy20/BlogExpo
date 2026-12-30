@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   calculateReadingTimeMinutes,
   EMPTY_TIPTAP_DOC,
+  isAllowedCanonicalEmbedSrc,
   isSafeHref,
   isSafeImageSrc,
+  parseSafeEmbedUrl,
   tiptapDocSchema,
 } from "./content";
 
@@ -136,5 +138,97 @@ describe("calculateReadingTimeMinutes", () => {
         ],
       }),
     ).toBe(3);
+  });
+});
+
+describe("parseSafeEmbedUrl and table/embed AST nodes", () => {
+  it("normalizes YouTube and Vimeo URLs to canonical embed URLs", () => {
+    expect(
+      parseSafeEmbedUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+    ).toEqual({
+      src: "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+      provider: "youtube",
+    });
+    expect(parseSafeEmbedUrl("https://youtu.be/dQw4w9WgXcQ")).toEqual({
+      src: "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+      provider: "youtube",
+    });
+    expect(parseSafeEmbedUrl("https://vimeo.com/123456789")).toEqual({
+      src: "https://player.vimeo.com/video/123456789",
+      provider: "vimeo",
+    });
+  });
+
+  it("blocks unsupported or malicious embed URLs", () => {
+    expect(parseSafeEmbedUrl("http://youtu.be/dQw4w9WgXcQ")).toBeNull();
+    expect(parseSafeEmbedUrl("https://evil.example/embed/abc")).toBeNull();
+    expect(parseSafeEmbedUrl("javascript:alert(1)")).toBeNull();
+    expect(
+      isAllowedCanonicalEmbedSrc("https://www.youtube.com/embed/dQw4w9WgXcQ"),
+    ).toBe(false);
+    expect(
+      isAllowedCanonicalEmbedSrc(
+        "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+      ),
+    ).toBe(false);
+  });
+
+  it("accepts valid table and embed nodes and rejects forged embed URLs", () => {
+    const valid = tiptapDocSchema.safeParse({
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "Name" }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "BlogExpo" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "embed",
+          attrs: {
+            src: "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+            provider: "youtube",
+            title: "Demo video",
+          },
+        },
+      ],
+    });
+    expect(valid.success).toBe(true);
+
+    const forged = tiptapDocSchema.safeParse({
+      type: "doc",
+      content: [
+        {
+          type: "embed",
+          attrs: {
+            src: "https://evil.example/phish",
+            provider: "youtube",
+          },
+        },
+      ],
+    });
+    expect(forged.success).toBe(false);
   });
 });

@@ -2,27 +2,47 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { EMPTY_TIPTAP_DOC, type TiptapDoc } from "@/lib/posts/content";
 import {
   createPostSchema,
   derivePostSlug,
+  parseTagsInput,
   type PostStatus,
   type PostTransitionAction,
   updatePostSchema,
 } from "@/lib/posts/validation";
 import { TiptapEditor } from "./tiptap-editor";
+
+type SaveStatus =
+  | "idle"
+  | "unsaved"
+  | "saving"
+  | "saved"
+  | "conflict"
+  | "error";
+
+interface RevisionRow {
+  id: string;
+  version: number;
+  title: string;
+  slug: string;
+  excerpt: string | null;
+  changeSummary: string | null;
+  editorName: string;
+  createdAt: string;
+}
 
 interface PostEditorFormProps {
   mode: "create" | "edit";
@@ -36,12 +56,28 @@ interface PostEditorFormProps {
   initialCoverImageAlt?: string;
   initialSeoTitle?: string;
   initialSeoDescription?: string;
+  initialCanonicalUrl?: string;
+  initialNoIndex?: boolean;
+  initialTags?: string[];
   initialStatus?: PostStatus;
+  initialScheduledAt?: string;
   initialUpdatedAt?: string;
   canEdit?: boolean;
   canPublish?: boolean;
   canSubmitReview?: boolean;
   canDelete?: boolean;
+}
+
+function toDatetimeLocalValue(iso: string | undefined): string {
+  if (!iso) {
+    return "";
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function PostEditorForm({
@@ -56,7 +92,11 @@ export function PostEditorForm({
   initialCoverImageAlt = "",
   initialSeoTitle = "",
   initialSeoDescription = "",
+  initialCanonicalUrl = "",
+  initialNoIndex = false,
+  initialTags = [],
   initialStatus = "draft",
+  initialScheduledAt,
   initialUpdatedAt,
   canEdit = true,
   canPublish = false,
@@ -69,27 +109,109 @@ export function PostEditorForm({
   const [slugTouched, setSlugTouched] = useState(Boolean(initialSlug));
   const [excerpt, setExcerpt] = useState(initialExcerpt);
   const [contentJson, setContentJson] = useState<TiptapDoc>(initialContentJson);
+  const [editorResetKey, setEditorResetKey] = useState(0);
   const [coverImageUrl, setCoverImageUrl] = useState(initialCoverImageUrl);
   const [coverImageAlt, setCoverImageAlt] = useState(initialCoverImageAlt);
   const [seoTitle, setSeoTitle] = useState(initialSeoTitle);
   const [seoDescription, setSeoDescription] = useState(initialSeoDescription);
+  const [canonicalUrl, setCanonicalUrl] = useState(initialCanonicalUrl);
+  const [noIndex, setNoIndex] = useState(initialNoIndex);
+  const [tagsInput, setTagsInput] = useState(initialTags.join(", "));
+  const [savedTags, setSavedTags] = useState<string[]>(initialTags);
   const [status, setStatus] = useState<PostStatus>(initialStatus);
-  const [updatedAt, setUpdatedAt] = useState<string | undefined>(initialUpdatedAt);
-  const [saveState, setSaveState] = useState<string | null>(null);
+  const [scheduledLocal, setScheduledLocal] = useState(
+    toDatetimeLocalValue(initialScheduledAt),
+  );
+  const [updatedAt, setUpdatedAt] = useState<string | undefined>(
+    initialUpdatedAt,
+  );
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [lastSavedLabel, setLastSavedLabel] = useState<string>("");
+  const [otherTabWarning, setOtherTabWarning] = useState<string | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<"settings" | "history">("settings");
+  const [revisions, setRevisions] = useState<RevisionRow[]>([]);
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   const hasMountedRef = useRef(false);
   const dirtyRef = useRef(false);
+  const conflictRef = useRef(false);
+  const tabIdRef = useRef<string>("");
+  const channelRef = useRef<BroadcastChannel | null>(null);
+
+  // Two-tab awareness using BroadcastChannel (paired with atomic DB expectedUpdatedAt).
+  useEffect(() => {
+    if (
+      mode !== "edit" ||
+      !postId ||
+      typeof window === "undefined" ||
+      !("BroadcastChannel" in window)
+    ) {
+      return;
+    }
+    if (!tabIdRef.current) {
+      tabIdRef.current = crypto.randomUUID();
+    }
+    const channel = new BroadcastChannel(`blogexpo-post:${postId}`);
+    channelRef.current = channel;
+    channel.postMessage({ type: "opened", tabId: tabIdRef.current });
+
+    channel.onmessage = (event: MessageEvent<{ type?: string; tabId?: string }>) => {
+      const payload = event.data;
+      if (!payload || payload.tabId === tabIdRef.current) {
+        return;
+      }
+      if (payload.type === "opened") {
+        setOtherTabWarning(
+          "This post is also open in another tab. Changes are protected against silent overwrites.",
+        );
+      } else if (payload.type === "saved") {
+        conflictRef.current = true;
+        setSaveStatus("conflict");
+        setOtherTabWarning(
+          "Another tab saved a newer version of this post. Reload to avoid overwriting it.",
+        );
+      }
+    };
+
+    return () => {
+      channel.close();
+      channelRef.current = null;
+    };
+  }, [mode, postId]);
 
   const markDirty = useCallback(() => {
     dirtyRef.current = true;
+    if (!conflictRef.current) {
+      setSaveStatus("unsaved");
+    }
   }, []);
 
-  const persistEdit = useCallback(
-    async (isAutosave: boolean) => {
-      if (mode !== "edit" || !postId || !canEdit) {
+  const loadRevisions = useCallback(async () => {
+    if (mode !== "edit" || !postId) {
+      return;
+    }
+    setRevisionsLoading(true);
+    try {
+      const response = await fetch(
+        `/api/sites/${siteId}/posts/${postId}/revisions`,
+      );
+      if (!response.ok) {
         return;
+      }
+      const body = (await response.json()) as { revisions?: RevisionRow[] };
+      setRevisions(body.revisions ?? []);
+    } finally {
+      setRevisionsLoading(false);
+    }
+  }, [mode, siteId, postId]);
+
+  const persistEdit = useCallback(
+    async (isAutosave: boolean, saveRevision = false) => {
+      if (mode !== "edit" || !postId || !canEdit || conflictRef.current) {
+        return false;
       }
 
       const payload = {
@@ -101,18 +223,24 @@ export function PostEditorForm({
         coverImageAlt,
         seoTitle,
         seoDescription,
+        canonicalUrl,
+        noIndex,
         ...(updatedAt ? { expectedUpdatedAt: updatedAt } : {}),
+        ...(saveRevision
+          ? { saveRevision: true, revisionSummary: "Manual save" }
+          : {}),
       };
       const parsed = updatePostSchema.safeParse(payload);
       if (!parsed.success) {
         if (!isAutosave) {
           setError(parsed.error.issues[0]?.message ?? "Check post fields");
+          setSaveStatus("error");
         }
-        return;
+        return false;
       }
 
       setError(null);
-      setSaveState(isAutosave ? "Autosaving..." : "Saving...");
+      setSaveStatus("saving");
       try {
         const response = await fetch(`/api/sites/${siteId}/posts/${postId}`, {
           method: "PATCH",
@@ -123,21 +251,45 @@ export function PostEditorForm({
           post?: { updatedAt: string; slug: string };
           error?: string;
         };
+        if (response.status === 409) {
+          conflictRef.current = true;
+          setSaveStatus("conflict");
+          setError(
+            body.error ??
+              "This post was updated in another tab. Reload before saving.",
+          );
+          return false;
+        }
         if (!response.ok || !body.post) {
           setError(body.error ?? "Unable to save post");
-          setSaveState(null);
-          return;
+          setSaveStatus("error");
+          return false;
         }
         setUpdatedAt(body.post.updatedAt);
         setSlug(body.post.slug);
         dirtyRef.current = false;
-        setSaveState(isAutosave ? "Autosaved" : "Saved");
+        setSaveStatus("saved");
+        setLastSavedLabel(
+          new Date(body.post.updatedAt).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        );
+        channelRef.current?.postMessage({
+          type: "saved",
+          tabId: tabIdRef.current,
+        });
         if (!isAutosave) {
           router.refresh();
+          if (saveRevision && panelOpen && panelTab === "history") {
+            void loadRevisions();
+          }
         }
+        return true;
       } catch {
         setError("Unable to save post right now.");
-        setSaveState(null);
+        setSaveStatus("error");
+        return false;
       }
     },
     [
@@ -153,12 +305,17 @@ export function PostEditorForm({
       coverImageAlt,
       seoTitle,
       seoDescription,
+      canonicalUrl,
+      noIndex,
       updatedAt,
       router,
+      panelOpen,
+      panelTab,
+      loadRevisions,
     ],
   );
 
-  // Debounced draft autosave (1.5s) in edit mode.
+  // Debounced autosave (1.5s) in edit mode.
   useEffect(() => {
     if (mode !== "edit" || !canEdit || !postId) {
       return;
@@ -167,11 +324,11 @@ export function PostEditorForm({
       hasMountedRef.current = true;
       return;
     }
-    if (!dirtyRef.current) {
+    if (!dirtyRef.current || conflictRef.current) {
       return;
     }
     const timer = window.setTimeout(() => {
-      void persistEdit(true);
+      void persistEdit(true, false);
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [
@@ -186,8 +343,54 @@ export function PostEditorForm({
     coverImageAlt,
     seoTitle,
     seoDescription,
+    canonicalUrl,
+    noIndex,
     persistEdit,
   ]);
+
+  // Global keyboard shortcuts: Ctrl/Cmd+S save, Ctrl/Cmd+. toggle settings, Escape close drawer.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        if (mode === "edit" && canEdit) {
+          void persistEdit(false, true);
+        }
+      } else if ((event.metaKey || event.ctrlKey) && event.key === ".") {
+        event.preventDefault();
+        setPanelOpen((prev) => !prev);
+      } else if (event.key === "Escape" && panelOpen) {
+        setPanelOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mode, canEdit, panelOpen, persistEdit]);
+
+  async function handleSaveTags() {
+    if (mode !== "edit" || !postId) {
+      return;
+    }
+    setError(null);
+    const parsedTags = parseTagsInput(tagsInput);
+    const response = await fetch(`/api/sites/${siteId}/posts/${postId}/tags`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tags: parsedTags }),
+    });
+    const body = (await response.json()) as {
+      tags?: Array<{ name: string }>;
+      error?: string;
+    };
+    if (!response.ok || !body.tags) {
+      setError(body.error ?? "Unable to save tags");
+      return;
+    }
+    const nextNames = body.tags.map((tag) => tag.name);
+    setSavedTags(nextNames);
+    setTagsInput(nextNames.join(", "));
+    setSaveStatus("saved");
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -196,7 +399,7 @@ export function PostEditorForm({
     if (mode === "edit") {
       setPending(true);
       try {
-        await persistEdit(false);
+        await persistEdit(false, true);
       } finally {
         setPending(false);
       }
@@ -212,6 +415,8 @@ export function PostEditorForm({
       coverImageAlt,
       seoTitle,
       seoDescription,
+      canonicalUrl,
+      noIndex,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "Check post fields");
@@ -233,6 +438,14 @@ export function PostEditorForm({
         setError(body.error ?? "Unable to create draft");
         return;
       }
+      const parsedTags = parseTagsInput(tagsInput);
+      if (parsedTags.length > 0) {
+        await fetch(`/api/sites/${siteId}/posts/${body.post.id}/tags`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tags: parsedTags }),
+        });
+      }
       router.push(`/dashboard/sites/${siteId}/posts/${body.post.id}`);
       router.refresh();
     } catch {
@@ -242,26 +455,39 @@ export function PostEditorForm({
     }
   }
 
-  async function handleTransition(action: PostTransitionAction) {
+  async function handleTransition(
+    action: PostTransitionAction,
+    scheduledAtIso?: string,
+  ) {
     if (!postId) {
       return;
     }
     setError(null);
     setPending(true);
     try {
-      if (dirtyRef.current && canEdit) {
-        await persistEdit(false);
+      if (dirtyRef.current && canEdit && !conflictRef.current) {
+        const saved = await persistEdit(false, false);
+        if (!saved) {
+          return;
+        }
       }
       const response = await fetch(
         `/api/sites/${siteId}/posts/${postId}/status`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action }),
+          body: JSON.stringify({
+            action,
+            ...(scheduledAtIso ? { scheduledAt: scheduledAtIso } : {}),
+          }),
         },
       );
       const body = (await response.json()) as {
-        post?: { status: PostStatus; updatedAt: string };
+        post?: {
+          status: PostStatus;
+          scheduledAt: string | null;
+          updatedAt: string;
+        };
         error?: string;
       };
       if (!response.ok || !body.post) {
@@ -269,8 +495,12 @@ export function PostEditorForm({
         return;
       }
       setStatus(body.post.status);
+      setScheduledLocal(toDatetimeLocalValue(body.post.scheduledAt ?? undefined));
       setUpdatedAt(body.post.updatedAt);
-      setSaveState(`Status updated to ${body.post.status.replace("_", " ")}`);
+      setSaveStatus("saved");
+      if (panelOpen && panelTab === "history") {
+        void loadRevisions();
+      }
       router.refresh();
     } catch {
       setError("Unable to update status right now.");
@@ -279,8 +509,53 @@ export function PostEditorForm({
     }
   }
 
+  async function handleRestoreRevision(revisionId: string) {
+    if (!postId) {
+      return;
+    }
+    setError(null);
+    setPending(true);
+    try {
+      const response = await fetch(
+        `/api/sites/${siteId}/posts/${postId}/revisions/${revisionId}/restore`,
+        { method: "POST" },
+      );
+      const body = (await response.json()) as {
+        post?: {
+          title: string;
+          slug: string;
+          excerpt: string | null;
+          contentJson: TiptapDoc;
+          updatedAt: string;
+        };
+        error?: string;
+      };
+      if (!response.ok || !body.post) {
+        setError(body.error ?? "Unable to restore revision");
+        return;
+      }
+      conflictRef.current = false;
+      setOtherTabWarning(null);
+      setTitle(body.post.title);
+      setSlug(body.post.slug);
+      setExcerpt(body.post.excerpt ?? "");
+      setContentJson(body.post.contentJson);
+      setEditorResetKey((prev) => prev + 1);
+      setUpdatedAt(body.post.updatedAt);
+      dirtyRef.current = false;
+      setSaveStatus("saved");
+      setLastSavedLabel("Restored");
+      void loadRevisions();
+      router.refresh();
+    } catch {
+      setError("Unable to restore revision right now.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function handleDelete() {
-    if (!postId || !window.confirm("Delete this post permanently?")) {
+    if (!postId || !window.confirm("Move this post to trash?")) {
       return;
     }
     setError(null);
@@ -303,41 +578,70 @@ export function PostEditorForm({
     }
   }
 
+  const statusText: Record<SaveStatus, string> = {
+    idle: mode === "create" ? "New draft" : "Up to date",
+    unsaved: "Unsaved changes",
+    saving: "Saving...",
+    saved: lastSavedLabel ? `Saved ${lastSavedLabel}` : "Saved",
+    conflict: "Conflict detected",
+    error: "Save failed",
+  };
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-6" noValidate>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+    <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 py-3 backdrop-blur">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/dashboard/sites/${siteId}/posts`}
+            className="text-sm text-muted-foreground underline-offset-4 hover:underline"
+          >
+            ← Posts
+          </Link>
           <Badge variant="secondary" className="capitalize">
             {status.replace("_", " ")}
           </Badge>
-          {saveState ? (
-            <span className="text-xs text-muted-foreground">{saveState}</span>
-          ) : null}
+          <span
+            role="status"
+            aria-live="polite"
+            data-testid="save-status"
+            className={`text-xs ${
+              saveStatus === "conflict" || saveStatus === "error"
+                ? "font-medium text-destructive"
+                : "text-muted-foreground"
+            }`}
+          >
+            {statusText[saveStatus]}
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="flex flex-wrap items-center gap-1.5">
           {mode === "edit" && postId ? (
             <Link
               href={`/dashboard/sites/${siteId}/posts/${postId}/preview`}
-              className={buttonVariants({ variant: "outline", size: "sm" })}
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
             >
               Preview
             </Link>
           ) : null}
           {canEdit ? (
-            <Button type="submit" size="sm" disabled={pending}>
+            <Button
+              type="submit"
+              variant="outline"
+              size="sm"
+              disabled={pending || saveStatus === "conflict"}
+            >
               {mode === "create"
                 ? pending
                   ? "Creating..."
                   : "Create draft"
                 : pending
                   ? "Saving..."
-                  : "Save draft"}
+                  : "Save"}
             </Button>
           ) : null}
           {mode === "edit" && status === "draft" && canSubmitReview && !canPublish ? (
             <Button
               type="button"
-              variant="secondary"
               size="sm"
               disabled={pending}
               onClick={() => handleTransition("submit_review")}
@@ -349,66 +653,87 @@ export function PostEditorForm({
             <Button
               type="button"
               size="sm"
-              disabled={pending}
+              disabled={pending || saveStatus === "conflict"}
               onClick={() => handleTransition("publish")}
             >
               Publish
             </Button>
           ) : null}
-          {mode === "edit" && canPublish && status === "published" ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending}
-              onClick={() => handleTransition("unpublish")}
-            >
-              Unpublish
-            </Button>
-          ) : null}
-          {mode === "edit" && canPublish && status !== "archived" ? (
+          <Button
+            type="button"
+            variant={panelOpen ? "secondary" : "ghost"}
+            size="sm"
+            aria-expanded={panelOpen}
+            onClick={() => {
+              setPanelTab("settings");
+              setPanelOpen((prev) => !prev);
+            }}
+          >
+            Settings
+          </Button>
+          {mode === "edit" ? (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              disabled={pending}
-              onClick={() => handleTransition("archive")}
+              onClick={() => {
+                setPanelTab("history");
+                setPanelOpen(true);
+                void loadRevisions();
+              }}
             >
-              Archive
-            </Button>
-          ) : null}
-          {mode === "edit" && canDelete ? (
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={pending}
-              onClick={handleDelete}
-            >
-              Delete
+              History
             </Button>
           ) : null}
         </div>
       </div>
 
-      {error ? (
-        <p
+      {otherTabWarning ? (
+        <div
           role="alert"
-          className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm"
         >
-          {error}
-        </p>
+          <span>{otherTabWarning}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => window.location.reload()}
+          >
+            Reload latest
+          </Button>
+        </div>
       ) : null}
 
-      <div className="space-y-4">
-        <div className="space-y-1.5">
-          <Label htmlFor="post-title">Title</Label>
+      {error ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          <span>{error}</span>
+          {saveStatus === "conflict" ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => window.location.reload()}
+            >
+              Reload latest
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        <div className="mx-auto w-full max-w-3xl flex-1 space-y-4">
           <Input
             id="post-title"
+            aria-label="Post title"
             value={title}
             disabled={!canEdit}
-            placeholder="Write a clear, memorable title"
+            placeholder="Post title"
             required
+            className="h-auto border-0 bg-transparent px-0 text-3xl font-semibold tracking-tight shadow-none focus-visible:ring-0 sm:text-4xl"
             onChange={(event) => {
               markDirty();
               const next = event.target.value;
@@ -418,35 +743,18 @@ export function PostEditorForm({
               }
             }}
           />
-        </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="post-slug">URL slug</Label>
-          <Input
-            id="post-slug"
-            value={slug}
-            disabled={!canEdit}
-            placeholder="my-first-post"
-            onChange={(event) => {
-              markDirty();
-              setSlugTouched(true);
-              setSlug(event.target.value.toLowerCase());
-            }}
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <Label>Body</Label>
           <Suspense
             fallback={
-              <div className="min-h-[320px] rounded-lg border border-input p-4 text-sm text-muted-foreground">
+              <div className="min-h-[380px] rounded-xl border border-input p-4 text-sm text-muted-foreground">
                 Loading editor...
               </div>
             }
           >
             <TiptapEditor
               initialContent={contentJson}
-              editable={canEdit}
+              resetKey={editorResetKey}
+              editable={canEdit && saveStatus !== "conflict"}
               onChange={(nextDoc) => {
                 markDirty();
                 setContentJson(nextDoc);
@@ -454,83 +762,310 @@ export function PostEditorForm({
             />
           </Suspense>
         </div>
-      </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Excerpt, Cover &amp; SEO</CardTitle>
-          <CardDescription>
-            Optional metadata used in article previews and search results.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="post-excerpt">Excerpt</Label>
-            <Input
-              id="post-excerpt"
-              value={excerpt}
-              disabled={!canEdit}
-              placeholder="One or two sentences summarizing this post"
-              onChange={(event) => {
-                markDirty();
-                setExcerpt(event.target.value);
-              }}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="post-cover-url">Cover image URL</Label>
-            <Input
-              id="post-cover-url"
-              value={coverImageUrl}
-              disabled={!canEdit}
-              placeholder="https://..."
-              onChange={(event) => {
-                markDirty();
-                setCoverImageUrl(event.target.value);
-              }}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="post-cover-alt">Cover image alt text</Label>
-            <Input
-              id="post-cover-alt"
-              value={coverImageAlt}
-              disabled={!canEdit}
-              placeholder="Describe the cover image"
-              onChange={(event) => {
-                markDirty();
-                setCoverImageAlt(event.target.value);
-              }}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="post-seo-title">SEO title</Label>
-            <Input
-              id="post-seo-title"
-              value={seoTitle}
-              disabled={!canEdit}
-              placeholder="Defaults to post title"
-              onChange={(event) => {
-                markDirty();
-                setSeoTitle(event.target.value);
-              }}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="post-seo-description">SEO description</Label>
-            <Input
-              id="post-seo-description"
-              value={seoDescription}
-              disabled={!canEdit}
-              placeholder="Defaults to excerpt"
-              onChange={(event) => {
-                markDirty();
-                setSeoDescription(event.target.value);
-              }}
-            />
-          </div>
-        </CardContent>
-      </Card>
+        {panelOpen ? (
+          <aside
+            aria-label="Post settings and revision history"
+            className="fixed inset-0 z-30 flex justify-end bg-background/60 backdrop-blur-xs lg:static lg:z-auto lg:w-80 lg:shrink-0 lg:bg-transparent lg:backdrop-blur-none"
+          >
+            <div className="h-full w-full max-w-sm overflow-y-auto border-l border-border bg-background p-4 shadow-xl lg:h-auto lg:rounded-xl lg:border lg:shadow-xs">
+              <div className="mb-4 flex items-center justify-between gap-2 border-b border-border pb-3">
+                <div className="flex gap-1">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={panelTab === "settings" ? "default" : "ghost"}
+                    onClick={() => setPanelTab("settings")}
+                  >
+                    Settings
+                  </Button>
+                  {mode === "edit" ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={panelTab === "history" ? "default" : "ghost"}
+                      onClick={() => {
+                        setPanelTab("history");
+                        void loadRevisions();
+                      }}
+                    >
+                      History
+                    </Button>
+                  ) : null}
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-label="Close side panel"
+                  onClick={() => setPanelOpen(false)}
+                >
+                  Close
+                </Button>
+              </div>
+
+              {panelTab === "settings" ? (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="post-slug">URL slug</Label>
+                    <Input
+                      id="post-slug"
+                      value={slug}
+                      disabled={!canEdit}
+                      placeholder="my-first-post"
+                      onChange={(event) => {
+                        markDirty();
+                        setSlugTouched(true);
+                        setSlug(event.target.value.toLowerCase());
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="post-excerpt">Excerpt</Label>
+                    <Input
+                      id="post-excerpt"
+                      value={excerpt}
+                      disabled={!canEdit}
+                      placeholder="Short summary for listings and social cards"
+                      onChange={(event) => {
+                        markDirty();
+                        setExcerpt(event.target.value);
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="post-cover-url">Cover image URL</Label>
+                    <Input
+                      id="post-cover-url"
+                      value={coverImageUrl}
+                      disabled={!canEdit}
+                      placeholder="https://..."
+                      onChange={(event) => {
+                        markDirty();
+                        setCoverImageUrl(event.target.value);
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="post-cover-alt">Cover image alt text</Label>
+                    <Input
+                      id="post-cover-alt"
+                      value={coverImageAlt}
+                      disabled={!canEdit}
+                      placeholder="Describe the image"
+                      onChange={(event) => {
+                        markDirty();
+                        setCoverImageAlt(event.target.value);
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="post-tags">Tags (comma-separated)</Label>
+                    <div className="flex gap-1.5">
+                      <Input
+                        id="post-tags"
+                        value={tagsInput}
+                        disabled={!canEdit}
+                        placeholder="nextjs, postgres, speed"
+                        onChange={(event) => setTagsInput(event.target.value)}
+                      />
+                      {mode === "edit" && canEdit ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleSaveTags}
+                        >
+                          Apply
+                        </Button>
+                      ) : null}
+                    </div>
+                    {savedTags.length > 0 ? (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {savedTags.map((tag) => (
+                          <Badge key={tag} variant="outline">
+                            {tag}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-border pt-4">
+                    <Label htmlFor="post-seo-title">SEO title</Label>
+                    <Input
+                      id="post-seo-title"
+                      value={seoTitle}
+                      disabled={!canEdit}
+                      placeholder="Defaults to post title"
+                      onChange={(event) => {
+                        markDirty();
+                        setSeoTitle(event.target.value);
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="post-seo-description">SEO description</Label>
+                    <Input
+                      id="post-seo-description"
+                      value={seoDescription}
+                      disabled={!canEdit}
+                      placeholder="Defaults to excerpt"
+                      onChange={(event) => {
+                        markDirty();
+                        setSeoDescription(event.target.value);
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="post-canonical-url">Canonical URL</Label>
+                    <Input
+                      id="post-canonical-url"
+                      value={canonicalUrl}
+                      disabled={!canEdit}
+                      placeholder="https://..."
+                      onChange={(event) => {
+                        markDirty();
+                        setCanonicalUrl(event.target.value);
+                      }}
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={noIndex}
+                      disabled={!canEdit}
+                      onChange={(event) => {
+                        markDirty();
+                        setNoIndex(event.target.checked);
+                      }}
+                    />
+                    <span>Hide from search engines (noindex)</span>
+                  </label>
+
+                  {mode === "edit" && canPublish ? (
+                    <div className="space-y-2 border-t border-border pt-4">
+                      <Label htmlFor="post-schedule-at">
+                        Schedule publishing
+                      </Label>
+                      <Input
+                        id="post-schedule-at"
+                        type="datetime-local"
+                        value={scheduledLocal}
+                        onChange={(event) =>
+                          setScheduledLocal(event.target.value)
+                        }
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        disabled={pending || !scheduledLocal}
+                        onClick={() => {
+                          const iso = new Date(scheduledLocal).toISOString();
+                          void handleTransition("schedule", iso);
+                        }}
+                      >
+                        Schedule post
+                      </Button>
+                      {status === "published" ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          disabled={pending}
+                          onClick={() => handleTransition("unpublish")}
+                        >
+                          Unpublish
+                        </Button>
+                      ) : null}
+                      {status !== "archived" ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="w-full"
+                          disabled={pending}
+                          onClick={() => handleTransition("archive")}
+                        >
+                          Archive
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {mode === "edit" && canDelete ? (
+                    <div className="border-t border-border pt-4">
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="w-full"
+                        disabled={pending}
+                        onClick={handleDelete}
+                      >
+                        Move to trash
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {revisionsLoading ? (
+                    <p className="text-sm text-muted-foreground">
+                      Loading history...
+                    </p>
+                  ) : revisions.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No saved revisions yet.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {revisions.map((rev) => (
+                        <li
+                          key={rev.id}
+                          className="space-y-1.5 rounded-md border border-border p-3 text-sm"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium">v{rev.version}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(rev.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="text-xs font-medium">{rev.title}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {rev.changeSummary ?? "Snapshot"} · {rev.editorName}
+                          </p>
+                          {canEdit ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              disabled={pending}
+                              onClick={() => handleRestoreRevision(rev.id)}
+                            >
+                              Restore v{rev.version}
+                            </Button>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          </aside>
+        ) : null}
+      </div>
     </form>
   );
 }

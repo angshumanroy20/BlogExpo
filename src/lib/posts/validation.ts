@@ -109,6 +109,8 @@ export const updatePostSchema = z
     ogImageMediaId: z.uuid().nullish(),
     noIndex: z.boolean().optional(),
     expectedUpdatedAt: z.iso.datetime().optional(),
+    saveRevision: z.boolean().optional(),
+    revisionSummary: z.string().trim().max(160).optional(),
   })
   .strict()
   .refine(
@@ -141,6 +143,45 @@ export const transitionPostStatusSchema = z
       path: ["scheduledAt"],
     },
   );
+
+export const revisionIdSchema = z.uuid("Invalid revision ID");
+
+export const syncPostTagsSchema = z
+  .object({
+    tags: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1, "Tag cannot be empty")
+          .max(40, "Tag must be 40 characters or fewer"),
+      )
+      .max(15, "Maximum 15 tags per post"),
+  })
+  .strict();
+
+export type SyncPostTagsInput = z.infer<typeof syncPostTagsSchema>;
+
+export function parseTagsInput(raw: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const slug = normalizeSlug(trimmed);
+    if (!slug || seen.has(slug)) {
+      continue;
+    }
+    seen.add(slug);
+    result.push(trimmed.slice(0, 40));
+    if (result.length >= 15) {
+      break;
+    }
+  }
+  return result;
+}
 
 export type CreatePostInput = z.infer<typeof createPostSchema>;
 export type UpdatePostInput = z.infer<typeof updatePostSchema>;

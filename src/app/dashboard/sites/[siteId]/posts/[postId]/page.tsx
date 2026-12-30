@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { PostEditorForm } from "@/components/posts/post-editor-form";
@@ -7,7 +6,7 @@ import { getDb } from "@/db";
 import { getServerSession } from "@/lib/auth";
 import { AuthorizationError, hasSitePermission } from "@/lib/authz";
 import { HttpError } from "@/lib/http";
-import { getSitePostById } from "@/lib/posts/repository";
+import { getSitePostById, listPostTags } from "@/lib/posts/repository";
 import { postIdSchema } from "@/lib/posts/validation";
 import { getSiteDetailsForMember } from "@/lib/sites/repository";
 import { siteIdSchema } from "@/lib/sites/validation";
@@ -40,6 +39,7 @@ async function EditPostContent({
   const db = getDb();
   let site;
   let post;
+  let tags;
   try {
     site = await getSiteDetailsForMember(
       db,
@@ -52,6 +52,7 @@ async function EditPostContent({
       session.user.id,
       parsedPostId.data,
     );
+    tags = await listPostTags(db, site.id, session.user.id, post.id);
   } catch (error) {
     if (
       (error instanceof AuthorizationError && error.status === 403) ||
@@ -73,45 +74,38 @@ async function EditPostContent({
   };
 
   return (
-    <div className="space-y-6">
-      <header className="space-y-1 border-b border-border pb-4">
-        <Link
-          href={`/dashboard/sites/${site.id}/posts`}
-          className="text-sm text-muted-foreground underline-offset-4 hover:underline"
-        >
-          ← Back to posts
-        </Link>
-        <h1 className="text-2xl font-semibold tracking-tight">Edit post</h1>
-      </header>
-      <PostEditorForm
-        mode="edit"
-        siteId={site.id}
-        postId={post.id}
-        initialTitle={post.title}
-        initialSlug={post.slug}
-        initialExcerpt={post.excerpt ?? ""}
-        initialContentJson={post.contentJson}
-        initialCoverImageUrl={post.coverImageUrl ?? ""}
-        initialCoverImageAlt={post.coverImageAlt ?? ""}
-        initialSeoTitle={post.seoTitle ?? ""}
-        initialSeoDescription={post.seoDescription ?? ""}
-        initialStatus={post.status}
-        initialUpdatedAt={post.updatedAt.toISOString()}
-        canEdit={hasSitePermission(ctx, "post:update", resource)}
-        canPublish={hasSitePermission(ctx, "post:publish")}
-        canSubmitReview={hasSitePermission(ctx, "post:submit_review", resource)}
-        canDelete={hasSitePermission(ctx, "post:delete", resource)}
-      />
-    </div>
+    <PostEditorForm
+      mode="edit"
+      siteId={site.id}
+      postId={post.id}
+      initialTitle={post.title}
+      initialSlug={post.slug}
+      initialExcerpt={post.excerpt ?? ""}
+      initialContentJson={post.contentJson}
+      initialCoverImageUrl={post.coverImageUrl ?? ""}
+      initialCoverImageAlt={post.coverImageAlt ?? ""}
+      initialSeoTitle={post.seoTitle ?? ""}
+      initialSeoDescription={post.seoDescription ?? ""}
+      initialCanonicalUrl={post.canonicalUrl ?? ""}
+      initialNoIndex={post.noIndex}
+      initialTags={tags.map((tag) => tag.name)}
+      initialStatus={post.status}
+      initialScheduledAt={post.scheduledAt?.toISOString()}
+      initialUpdatedAt={post.updatedAt.toISOString()}
+      canEdit={hasSitePermission(ctx, "post:update", resource)}
+      canPublish={hasSitePermission(ctx, "post:publish")}
+      canSubmitReview={hasSitePermission(ctx, "post:submit_review", resource)}
+      canDelete={hasSitePermission(ctx, "post:delete", resource)}
+    />
   );
 }
 
 export default function EditPostPage({ params }: EditPostPageProps) {
   return (
-    <main className="mx-auto max-w-4xl px-6 py-12">
+    <main className="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
       <Suspense
         fallback={
-          <p className="text-sm text-muted-foreground">Loading post...</p>
+          <p className="py-12 text-sm text-muted-foreground">Loading post...</p>
         }
       >
         <EditPostContent params={params} />

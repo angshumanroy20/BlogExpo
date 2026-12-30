@@ -24,6 +24,7 @@
     "@base-ui/react": "^1.10.0",
     "@better-auth/drizzle-adapter": "1.7.32",
     "@tiptap/extension-image": "3.35.3",
+    "@tiptap/extension-table": "3.35.3",
     "@tiptap/pm": "3.35.3",
     "@tiptap/react": "3.35.3",
     "@tiptap/starter-kit": "3.35.3",

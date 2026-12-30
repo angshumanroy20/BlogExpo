@@ -1,9 +1,17 @@
 import "server-only";
-import { and, desc, eq, isNull } from "drizzle-orm";
-import { auditLogs, posts, user } from "@/db/schema";
+import { and, desc, eq, inArray, isNull, lte, max } from "drizzle-orm";
+import {
+  auditLogs,
+  posts,
+  postTags,
+  revisions,
+  tags,
+  user,
+} from "@/db/schema";
 import { AuthorizationError, requirePermission } from "@/lib/authz";
 import { HttpError } from "@/lib/http";
 import { type AppDb, requireSiteContext } from "@/lib/sites/repository";
+import { normalizeSlug } from "@/lib/sites/validation";
 import { calculateReadingTimeMinutes, type TiptapDoc } from "./content";
 import {
   derivePostSlug,
@@ -43,6 +51,23 @@ export interface PostDetail extends PostListItem {
   createdAt: Date;
 }
 
+export interface PostRevisionSummary {
+  id: string;
+  version: number;
+  title: string;
+  slug: string;
+  excerpt: string | null;
+  changeSummary: string | null;
+  editorName: string;
+  createdAt: Date;
+}
+
+export interface PostTagSummary {
+  id: string;
+  name: string;
+  slug: string;
+}
+
 export interface PublicPostDetail {
   id: string;
   title: string;
@@ -70,6 +95,48 @@ function normalizeNullableString(
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+type DbExecutor = Pick<AppDb, "select" | "insert" | "update" | "delete">;
+
+async function insertPostRevisionSnapshot(
+  tx: DbExecutor,
+  params: {
+    siteId: string;
+    postId: string;
+    editorUserId: string;
+    title: string;
+    slug: string;
+    excerpt: string | null;
+    contentJson: TiptapDoc;
+    changeSummary: string | null;
+  },
+): Promise<number> {
+  const maxRows = await tx
+    .select({ maxVersion: max(revisions.version) })
+    .from(revisions)
+    .where(
+      and(
+        eq(revisions.siteId, params.siteId),
+        eq(revisions.postId, params.postId),
+      ),
+    );
+  const nextVersion = (maxRows[0]?.maxVersion ?? 0) + 1;
+
+  await tx.insert(revisions).values({
+    siteId: params.siteId,
+    postId: params.postId,
+    pageId: null,
+    version: nextVersion,
+    editorUserId: params.editorUserId,
+    title: params.title,
+    slug: params.slug,
+    excerpt: params.excerpt,
+    contentJson: params.contentJson,
+    changeSummary: params.changeSummary,
+  });
+
+  return nextVersion;
 }
 
 export async function listSitePosts(
@@ -224,6 +291,17 @@ export async function createSitePost(
       throw new HttpError(500, "Failed to create post");
     }
 
+    await insertPostRevisionSnapshot(tx, {
+      siteId: ctx.siteId,
+      postId: post.id,
+      editorUserId: ctx.userId,
+      title: post.title,
+      slug: post.slug,
+      excerpt: post.excerpt,
+      contentJson: post.contentJson,
+      changeSummary: "Initial draft",
+    });
+
     const authorRows = await tx
       .select({ name: user.name })
       .from(user)
@@ -266,6 +344,10 @@ export async function updateSitePost(
       id: posts.id,
       authorId: posts.authorId,
       status: posts.status,
+      title: posts.title,
+      slug: posts.slug,
+      excerpt: posts.excerpt,
+      contentJson: posts.contentJson,
       updatedAt: posts.updatedAt,
     })
     .from(posts)
@@ -288,17 +370,17 @@ export async function updateSitePost(
     isDraft: existing.status === "draft",
   });
 
-  if (input.expectedUpdatedAt) {
-    const expectedMs = Date.parse(input.expectedUpdatedAt);
-    if (
-      Number.isFinite(expectedMs) &&
-      existing.updatedAt.getTime() !== expectedMs
-    ) {
-      throw new HttpError(
-        409,
-        "This post was updated in another session. Reload before saving.",
-      );
-    }
+  const expectedDate = input.expectedUpdatedAt
+    ? new Date(input.expectedUpdatedAt)
+    : undefined;
+  if (expectedDate && Number.isNaN(expectedDate.getTime())) {
+    throw new HttpError(400, "Invalid expectedUpdatedAt timestamp");
+  }
+  if (expectedDate && existing.updatedAt.getTime() !== expectedDate.getTime()) {
+    throw new HttpError(
+      409,
+      "This post was updated in another tab or session. Reload before saving.",
+    );
   }
 
   const patch: Partial<typeof posts.$inferInsert> = {
@@ -342,29 +424,62 @@ export async function updateSitePost(
     patch.noIndex = input.noIndex;
   }
 
-  const updated = await db
-    .update(posts)
-    .set(patch)
-    .where(
-      and(
-        eq(posts.id, postId),
-        eq(posts.siteId, ctx.siteId),
-        isNull(posts.deletedAt),
-      ),
-    )
-    .returning({
-      id: posts.id,
-      slug: posts.slug,
-      readingTimeMinutes: posts.readingTimeMinutes,
-      updatedAt: posts.updatedAt,
-    });
+  return db.transaction(async (tx) => {
+    const whereClauses = [
+      eq(posts.id, postId),
+      eq(posts.siteId, ctx.siteId),
+      isNull(posts.deletedAt),
+    ];
+    // Atomic optimistic concurrency guard prevents two simultaneous tabs overwriting each other.
+    if (expectedDate) {
+      whereClauses.push(eq(posts.updatedAt, expectedDate));
+    }
 
-  const row = updated[0];
-  if (!row) {
-    throw new HttpError(404, "Post not found");
-  }
+    const updated = await tx
+      .update(posts)
+      .set(patch)
+      .where(and(...whereClauses))
+      .returning({
+        id: posts.id,
+        title: posts.title,
+        slug: posts.slug,
+        excerpt: posts.excerpt,
+        contentJson: posts.contentJson,
+        readingTimeMinutes: posts.readingTimeMinutes,
+        updatedAt: posts.updatedAt,
+      });
 
-  return row;
+    const row = updated[0];
+    if (!row) {
+      if (expectedDate) {
+        throw new HttpError(
+          409,
+          "This post was updated in another tab or session. Reload before saving.",
+        );
+      }
+      throw new HttpError(404, "Post not found");
+    }
+
+    if (input.saveRevision) {
+      await insertPostRevisionSnapshot(tx, {
+        siteId: ctx.siteId,
+        postId: row.id,
+        editorUserId: ctx.userId,
+        title: row.title,
+        slug: row.slug,
+        excerpt: row.excerpt,
+        contentJson: row.contentJson,
+        changeSummary: input.revisionSummary ?? "Manual save",
+      });
+    }
+
+    return {
+      id: row.id,
+      slug: row.slug,
+      readingTimeMinutes: row.readingTimeMinutes,
+      updatedAt: row.updatedAt,
+    };
+  });
 }
 
 export async function transitionSitePostStatus(
@@ -388,6 +503,10 @@ export async function transitionSitePostStatus(
       id: posts.id,
       authorId: posts.authorId,
       status: posts.status,
+      title: posts.title,
+      slug: posts.slug,
+      excerpt: posts.excerpt,
+      contentJson: posts.contentJson,
       scheduledAt: posts.scheduledAt,
       publishedAt: posts.publishedAt,
     })
@@ -438,7 +557,10 @@ export async function transitionSitePostStatus(
   let nextScheduledAt: Date | null = existing.scheduledAt;
   if (nextStatus === "scheduled") {
     if (!scheduledAtIso) {
-      throw new HttpError(400, "scheduledAt is required when scheduling a post");
+      throw new HttpError(
+        400,
+        "scheduledAt is required when scheduling a post",
+      );
     }
     const parsedDate = new Date(scheduledAtIso);
     if (Number.isNaN(parsedDate.getTime())) {
@@ -483,6 +605,17 @@ export async function transitionSitePostStatus(
       throw new HttpError(404, "Post not found");
     }
 
+    await insertPostRevisionSnapshot(tx, {
+      siteId: ctx.siteId,
+      postId,
+      editorUserId: ctx.userId,
+      title: existing.title,
+      slug: existing.slug,
+      excerpt: existing.excerpt,
+      contentJson: existing.contentJson,
+      changeSummary: `Status changed to ${nextStatus.replace("_", " ")}`,
+    });
+
     await tx.insert(auditLogs).values({
       siteId: ctx.siteId,
       actorUserId: ctx.userId,
@@ -505,9 +638,348 @@ export async function transitionSitePostStatus(
   });
 }
 
+export async function listPostRevisions(
+  db: AppDb,
+  siteId: string,
+  userId: string | null | undefined,
+  postId: string,
+): Promise<PostRevisionSummary[]> {
+  const ctx = await requireSiteContext(db, siteId, userId);
+
+  const postRows = await db
+    .select({ id: posts.id, authorId: posts.authorId, status: posts.status })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
+    .limit(1);
+
+  const post = postRows[0];
+  if (!post) {
+    throw new HttpError(404, "Post not found");
+  }
+  requirePermission(ctx, "post:read_drafts", {
+    ownerUserId: post.authorId ?? undefined,
+  });
+
+  const rows = await db
+    .select({
+      id: revisions.id,
+      version: revisions.version,
+      title: revisions.title,
+      slug: revisions.slug,
+      excerpt: revisions.excerpt,
+      changeSummary: revisions.changeSummary,
+      editorName: user.name,
+      createdAt: revisions.createdAt,
+    })
+    .from(revisions)
+    .leftJoin(user, eq(revisions.editorUserId, user.id))
+    .where(
+      and(eq(revisions.siteId, ctx.siteId), eq(revisions.postId, postId)),
+    )
+    .orderBy(desc(revisions.version))
+    .limit(50);
+
+  return rows.map((row) => ({
+    ...row,
+    editorName: row.editorName ?? DELETED_AUTHOR_LABEL,
+  }));
+}
+
+export async function restorePostRevision(
+  db: AppDb,
+  siteId: string,
+  userId: string | null | undefined,
+  postId: string,
+  revisionId: string,
+): Promise<PostDetail> {
+  const ctx = await requireSiteContext(db, siteId, userId);
+
+  const postRows = await db
+    .select({
+      id: posts.id,
+      authorId: posts.authorId,
+      status: posts.status,
+      title: posts.title,
+      slug: posts.slug,
+      excerpt: posts.excerpt,
+      contentJson: posts.contentJson,
+    })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
+    .limit(1);
+
+  const currentPost = postRows[0];
+  if (!currentPost || !isPostStatus(currentPost.status)) {
+    throw new HttpError(404, "Post not found");
+  }
+  requirePermission(ctx, "post:update", {
+    ownerUserId: currentPost.authorId ?? undefined,
+    isDraft: currentPost.status === "draft",
+  });
+
+  const revRows = await db
+    .select({
+      id: revisions.id,
+      version: revisions.version,
+      title: revisions.title,
+      slug: revisions.slug,
+      excerpt: revisions.excerpt,
+      contentJson: revisions.contentJson,
+    })
+    .from(revisions)
+    .where(
+      and(
+        eq(revisions.id, revisionId),
+        eq(revisions.siteId, ctx.siteId),
+        eq(revisions.postId, postId),
+      ),
+    )
+    .limit(1);
+
+  const target = revRows[0];
+  if (!target) {
+    throw new HttpError(404, "Revision not found");
+  }
+
+  return db.transaction(async (tx) => {
+    // Save safety snapshot of current state before restoring.
+    await insertPostRevisionSnapshot(tx, {
+      siteId: ctx.siteId,
+      postId,
+      editorUserId: ctx.userId,
+      title: currentPost.title,
+      slug: currentPost.slug,
+      excerpt: currentPost.excerpt,
+      contentJson: currentPost.contentJson,
+      changeSummary: `Backup before restoring v${target.version}`,
+    });
+
+    const readingTimeMinutes = calculateReadingTimeMinutes(target.contentJson);
+    const updated = await tx
+      .update(posts)
+      .set({
+        title: target.title,
+        slug: target.slug,
+        excerpt: target.excerpt,
+        contentJson: target.contentJson,
+        readingTimeMinutes,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(posts.id, postId),
+          eq(posts.siteId, ctx.siteId),
+          isNull(posts.deletedAt),
+        ),
+      )
+      .returning();
+
+    const row = updated[0];
+    if (!row || !isPostStatus(row.status)) {
+      throw new HttpError(404, "Post not found");
+    }
+
+    await insertPostRevisionSnapshot(tx, {
+      siteId: ctx.siteId,
+      postId,
+      editorUserId: ctx.userId,
+      title: row.title,
+      slug: row.slug,
+      excerpt: row.excerpt,
+      contentJson: row.contentJson,
+      changeSummary: `Restored from v${target.version}`,
+    });
+
+    await tx.insert(auditLogs).values({
+      siteId: ctx.siteId,
+      actorUserId: ctx.userId,
+      action: "post.revision_restored",
+      targetType: "post",
+      targetId: postId,
+      metadata: { restoredRevisionId: revisionId, restoredVersion: target.version },
+    });
+
+    const authorRows = row.authorId
+      ? await tx
+          .select({ name: user.name })
+          .from(user)
+          .where(eq(user.id, row.authorId))
+          .limit(1)
+      : [];
+
+    return {
+      ...row,
+      authorName: authorRows[0]?.name ?? DELETED_AUTHOR_LABEL,
+      status: row.status,
+    };
+  });
+}
+
+export async function listPostTags(
+  db: AppDb,
+  siteId: string,
+  userId: string | null | undefined,
+  postId: string,
+): Promise<PostTagSummary[]> {
+  const ctx = await requireSiteContext(db, siteId, userId);
+
+  const postRows = await db
+    .select({ id: posts.id, authorId: posts.authorId, status: posts.status })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
+    .limit(1);
+
+  const post = postRows[0];
+  if (!post) {
+    throw new HttpError(404, "Post not found");
+  }
+  if (post.status !== "published") {
+    requirePermission(ctx, "post:read_drafts", {
+      ownerUserId: post.authorId ?? undefined,
+    });
+  }
+
+  return db
+    .select({
+      id: tags.id,
+      name: tags.name,
+      slug: tags.slug,
+    })
+    .from(postTags)
+    .innerJoin(
+      tags,
+      and(eq(postTags.tagId, tags.id), eq(postTags.siteId, tags.siteId)),
+    )
+    .where(and(eq(postTags.siteId, ctx.siteId), eq(postTags.postId, postId)));
+}
+
+export async function syncPostTags(
+  db: AppDb,
+  siteId: string,
+  userId: string | null | undefined,
+  postId: string,
+  tagNames: string[],
+): Promise<PostTagSummary[]> {
+  const ctx = await requireSiteContext(db, siteId, userId);
+
+  const postRows = await db
+    .select({ id: posts.id, authorId: posts.authorId, status: posts.status })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.id, postId),
+        eq(posts.siteId, ctx.siteId),
+        isNull(posts.deletedAt),
+      ),
+    )
+    .limit(1);
+
+  const post = postRows[0];
+  if (!post || !isPostStatus(post.status)) {
+    throw new HttpError(404, "Post not found");
+  }
+  requirePermission(ctx, "post:update", {
+    ownerUserId: post.authorId ?? undefined,
+    isDraft: post.status === "draft",
+  });
+
+  const normalized = Array.from(
+    new Map(
+      tagNames
+        .map((raw) => ({ name: raw.trim(), slug: normalizeSlug(raw) }))
+        .filter((entry) => entry.name.length > 0 && entry.slug.length > 0)
+        .map((entry) => [entry.slug, entry]),
+    ).values(),
+  ).slice(0, 15);
+
+  return db.transaction(async (tx) => {
+    await tx
+      .delete(postTags)
+      .where(and(eq(postTags.siteId, ctx.siteId), eq(postTags.postId, postId)));
+
+    if (normalized.length === 0) {
+      return [];
+    }
+
+    await tx
+      .insert(tags)
+      .values(
+        normalized.map((item) => ({
+          siteId: ctx.siteId,
+          name: item.name,
+          slug: item.slug,
+        })),
+      )
+      .onConflictDoNothing();
+
+    const slugs = normalized.map((item) => item.slug);
+    const tagRows = await tx
+      .select({ id: tags.id, name: tags.name, slug: tags.slug })
+      .from(tags)
+      .where(and(eq(tags.siteId, ctx.siteId), inArray(tags.slug, slugs)));
+
+    if (tagRows.length > 0) {
+      await tx
+        .insert(postTags)
+        .values(
+          tagRows.map((tag) => ({
+            siteId: ctx.siteId,
+            postId,
+            tagId: tag.id,
+          })),
+        )
+        .onConflictDoNothing();
+    }
+
+    return tagRows;
+  });
+}
+
 /**
- * Soft-deletes a post (sets `deleted_at`) so slugs can be reused and history preserved.
+ * Promotes due scheduled posts to published. Safe to call from a scheduled job.
  */
+export async function publishDueScheduledPosts(
+  db: AppDb,
+  now: Date = new Date(),
+): Promise<number> {
+  const updated = await db
+    .update(posts)
+    .set({
+      status: "published",
+      publishedAt: now,
+      scheduledAt: null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(posts.status, "scheduled"),
+        lte(posts.scheduledAt, now),
+        isNull(posts.deletedAt),
+      ),
+    )
+    .returning({ id: posts.id });
+
+  return updated.length;
+}
+
 export async function deleteSitePost(
   db: AppDb,
   siteId: string,
