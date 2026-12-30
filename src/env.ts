@@ -8,7 +8,9 @@ const postgresUrlSchema = z
     (value) => {
       try {
         const parsed = new URL(value);
-        return parsed.protocol === "postgres:" || parsed.protocol === "postgresql:";
+        return (
+          parsed.protocol === "postgres:" || parsed.protocol === "postgresql:"
+        );
       } catch {
         return false;
       }
@@ -38,6 +40,10 @@ export const serverEnvSchema = z.object({
   DATABASE_URL: postgresUrlSchema,
   APP_URL: httpUrlSchema.default("http://localhost:3000"),
   ROOT_DOMAIN: z.string().min(1).default("localhost:3000"),
+  BETTER_AUTH_SECRET: z
+    .string()
+    .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
+  BETTER_AUTH_URL: httpUrlSchema.optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;

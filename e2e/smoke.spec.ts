@@ -24,9 +24,32 @@ test("home page renders cleanly with security headers", async ({ page }) => {
     }),
   ).toBeVisible();
   await expect(
+    page.getByRole("link", { name: /start writing/i }),
+  ).toHaveAttribute("href", "/sign-up");
+  await expect(
+    page.getByRole("link", { name: /sign in/i }),
+  ).toHaveAttribute("href", "/sign-in");
+  await expect(
     page.getByRole("link", { name: /check service health/i }),
   ).toHaveAttribute("href", "/api/health");
   expect(consoleErrors).toEqual([]);
+});
+
+test("sign-in and sign-up pages render accessible forms", async ({ page }) => {
+  await page.goto("/sign-in");
+  await expect(page).toHaveTitle(/Sign in/i);
+  await expect(page.getByLabel(/email/i)).toBeVisible();
+  await expect(page.getByLabel(/password/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /sign in/i })).toBeVisible();
+
+  await page.goto("/sign-up");
+  await expect(page).toHaveTitle(/Create account/i);
+  await expect(page.getByLabel(/name/i)).toBeVisible();
+  await expect(page.getByLabel(/email/i)).toBeVisible();
+  await expect(page.getByLabel(/password/i)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /create account/i }),
+  ).toBeVisible();
 });
 
 test("health endpoint returns structured JSON contract", async ({ request }) => {

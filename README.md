@@ -16,6 +16,7 @@ Multi-tenant blogging platform for independent writers and small teams — desig
 | UI Components | `shadcn` (`base-nova` preset, `@base-ui/react`, `class-variance-authority`, `cn`, `lucide-react`) | `4.24.1` |
 | Database / ORM | PostgreSQL (`postgres:17-alpine`) + `drizzle-orm` / `drizzle-kit` / `postgres` | `0.45.4` / `0.31.11` / `4.4.0` |
 | Validation | `zod` | `4.6.7` |
+| Auth & Teams | `better-auth` / `@better-auth/drizzle-adapter` | `1.7.32` |
 | Linting | `eslint` / `eslint-config-next` | `9.39.5` / `16.5.3` |
 | Unit Tests | `vitest` / `@vitejs/plugin-react` / `jsdom` | `5.1.2` / `6.4.0` / `31.3.0` |
 | E2E Tests | `@playwright/test` | `1.66.1` |
@@ -157,10 +158,18 @@ Nonce-based `script-src` CSP via Next.js 16 `proxy.ts` will be added alongside d
 
 Per [CLAUDE.md](./CLAUDE.md), every direct dependency is kept minimal and justified:
 
-- **Runtime:** `next`, `react`, `react-dom` (App Router framework); `zod` (server-side validation & env parsing); `drizzle-orm` + `postgres` (type-safe PostgreSQL queries); `server-only` (build-time guard against leaking DB/env modules to Client Components); `@base-ui/react`, `class-variance-authority`, `cn`, `lucide-react`, `shadcn` (added by `shadcn init` for the `base-nova` UI primitives).
+- **Runtime:** `next`, `react`, `react-dom` (App Router framework); `zod` (server-side validation & env parsing); `better-auth` + `@better-auth/drizzle-adapter` (session auth, rate limiting, and `organization`-based multi-tenant teams/roles per [SPEC.md](./SPEC.md)); `drizzle-orm` + `postgres` (type-safe PostgreSQL queries); `server-only` (build-time guard against leaking DB/env modules to Client Components); `@base-ui/react`, `class-variance-authority`, `cn`, `lucide-react`, `shadcn` (added by `shadcn init` for the `base-nova` UI primitives: `button`, `input`, `label`, `card`, `badge`).
 - **Dev:** `typescript`, `@types/*` (strict typechecking); `tailwindcss`, `@tailwindcss/postcss`, `tw-animate-css` (Tailwind v4 styling); `eslint`, `eslint-config-next` (Next.js flat-config linting); `drizzle-kit`, `dotenv`, `tsx` (SQL migration CLI and TS tooling); `vitest`, `@vitejs/plugin-react`, `jsdom` (unit/integration tests); `@playwright/test` (E2E tests).
 
-Not yet installed (will be added when their respective features are implemented): Tiptap (`v3.x`), Better Auth (`1.7.x`), and S3 SDK.
+Not yet installed (will be added when their respective features are implemented): Tiptap (`v3.x`) and S3 SDK.
+
+## Multi-Tenancy & Auth Notes
+
+- **Generate `BETTER_AUTH_SECRET`:** run `openssl rand -base64 32` and place it in `.env` (never commit real secrets).
+- **Schema:** Better Auth's `organization`, `member`, and `invitation` models map onto `sites`, `site_members` (SQL FK `site_id`), and `site_invitations` (SQL FK `site_id`), plus `audit_logs` (SQL FK `site_id`) and `rate_limit`.
+- **Routes added:** `/sign-in`, `/sign-up`, `/dashboard`, `/dashboard/sites/[siteId]`, `/api/auth/[...all]`, `/api/sites`, `/api/sites/[siteId]`, `/api/sites/[siteId]/members`, `/api/sites/[siteId]/members/[memberId]`, `/api/sites/[siteId]/invitations`, and `/api/sites/[siteId]/audit-logs`.
+- **RBAC:** Every mutation and private read verifies session, resolves membership for `site_id`, and checks `requirePermission` in `src/lib/authz.ts` (matching the `SPEC.md` Owner/Admin/Editor/Author matrix).
+- **Email verification & invite delivery:** Currently deferred until a transactional email provider is selected (`SPEC.md` §7). Enable `requireEmailVerification: true` in `src/lib/auth.ts` and hook up `sendVerificationEmail` / invitation emails before production launch.
 
 ## Notes on Windows Sandbox / Docker
 

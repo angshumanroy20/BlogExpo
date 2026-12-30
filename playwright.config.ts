@@ -1,7 +1,10 @@
+import crypto from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env.PORT ?? 3000);
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${port}`;
+const betterAuthSecret =
+  process.env.BETTER_AUTH_SECRET ?? crypto.randomBytes(32).toString("base64");
 
 export default defineConfig({
   testDir: "./e2e",
@@ -26,6 +29,7 @@ export default defineConfig({
     timeout: 60_000,
     env: {
       NODE_ENV: "production",
+      BETTER_AUTH_SECRET: betterAuthSecret,
     },
   },
 });

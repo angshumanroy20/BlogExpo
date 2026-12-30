@@ -8,6 +8,13 @@
       "when": 1798651360556,
       "tag": "0000_strong_captain_britain",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798655646359,
+      "tag": "0001_green_nomad",
+      "breakpoints": true
     }
   ]
 }

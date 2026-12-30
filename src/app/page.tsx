@@ -13,12 +13,23 @@ export default function HomePage() {
         </h1>
         <p className="max-w-xl text-base leading-7 text-muted-foreground">
           Multi-tenant blogging designed to be faster, simpler, and safer than a
-          typical WordPress site. Project foundation is ready for feature
-          development.
+          typical WordPress site. Create a site and start publishing in minutes.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="/api/health" className={buttonVariants()}>
+        <Link href="/sign-up" className={buttonVariants()}>
+          Start writing
+        </Link>
+        <Link
+          href="/sign-in"
+          className={buttonVariants({ variant: "outline" })}
+        >
+          Sign in
+        </Link>
+        <Link
+          href="/api/health"
+          className={buttonVariants({ variant: "ghost" })}
+        >
           Check service health
         </Link>
       </div>

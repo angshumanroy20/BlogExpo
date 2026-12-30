@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "./env";
 
+const VALID_SECRET = "a".repeat(32);
+
 describe("parseEnv", () => {
   it("parses valid server environment variables with defaults", () => {
     const parsed = parseEnv({
       DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+      BETTER_AUTH_SECRET: VALID_SECRET,
     });
 
     expect(parsed).toEqual({
@@ -12,6 +15,7 @@ describe("parseEnv", () => {
       DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
       APP_URL: "http://localhost:3000",
       ROOT_DOMAIN: "localhost:3000",
+      BETTER_AUTH_SECRET: VALID_SECRET,
     });
   });
 
@@ -21,20 +25,43 @@ describe("parseEnv", () => {
       DATABASE_URL: "postgres://user:pass@db.example.com:5432/prod",
       APP_URL: "https://app.blogexpo.example",
       ROOT_DOMAIN: "blogexpo.example",
+      BETTER_AUTH_SECRET: VALID_SECRET,
+      BETTER_AUTH_URL: "https://app.blogexpo.example",
     });
 
     expect(parsed.NODE_ENV).toBe("production");
     expect(parsed.APP_URL).toBe("https://app.blogexpo.example");
     expect(parsed.ROOT_DOMAIN).toBe("blogexpo.example");
+    expect(parsed.BETTER_AUTH_URL).toBe("https://app.blogexpo.example");
   });
 
   it("rejects missing DATABASE_URL", () => {
-    expect(() => parseEnv({})).toThrow(/DATABASE_URL/);
+    expect(() =>
+      parseEnv({ BETTER_AUTH_SECRET: VALID_SECRET }),
+    ).toThrow(/DATABASE_URL/);
+  });
+
+  it("rejects missing or short BETTER_AUTH_SECRET", () => {
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+      }),
+    ).toThrow(/BETTER_AUTH_SECRET/);
+
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: "too-short",
+      }),
+    ).toThrow(/BETTER_AUTH_SECRET/);
   });
 
   it("rejects non-postgres DATABASE_URL protocol", () => {
     expect(() =>
-      parseEnv({ DATABASE_URL: "https://example.com/not-postgres" }),
+      parseEnv({
+        DATABASE_URL: "https://example.com/not-postgres",
+        BETTER_AUTH_SECRET: VALID_SECRET,
+      }),
     ).toThrow(/postgres/i);
   });
 
@@ -42,6 +69,7 @@ describe("parseEnv", () => {
     expect(() =>
       parseEnv({
         DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: VALID_SECRET,
         APP_URL: "javascript:alert(1)",
       }),
     ).toThrow(/APP_URL/);
@@ -52,6 +80,7 @@ describe("parseEnv", () => {
       parseEnv({
         NODE_ENV: "staging",
         DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: VALID_SECRET,
       }),
     ).toThrow(/NODE_ENV/);
   });
