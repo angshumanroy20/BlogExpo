@@ -112,6 +112,12 @@ async function SiteDetailContent({
             Manage posts
           </Link>
           <Link
+            href={`/dashboard/sites/${site.id}/media`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Media
+          </Link>
+          <Link
             href="/dashboard"
             className={buttonVariants({ variant: "ghost", size: "sm" })}
           >

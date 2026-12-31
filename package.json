@@ -21,6 +21,8 @@
     "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1200.0",
+    "@aws-sdk/s3-request-presigner": "3.1200.0",
     "@base-ui/react": "^1.10.0",
     "@better-auth/drizzle-adapter": "1.7.32",
     "@tiptap/extension-image": "3.35.3",
@@ -39,6 +41,7 @@
     "react-dom": "19.3.1",
     "server-only": "0.0.1",
     "shadcn": "^4.24.1",
+    "sharp": "0.35.6",
     "zod": "4.6.7"
   },
   "devDependencies": {

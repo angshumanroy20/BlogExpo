@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { PostEditorForm } from "@/components/posts/post-editor-form";
 import { getDb } from "@/db";
+import { getEnv, isS3Configured } from "@/env";
 import { getServerSession } from "@/lib/auth";
 import { AuthorizationError } from "@/lib/authz";
 import { getSiteDetailsForMember } from "@/lib/sites/repository";
@@ -47,7 +48,12 @@ async function NewPostContent({
   }
 
   return (
-    <PostEditorForm mode="create" siteId={site.id} canEdit />
+    <PostEditorForm
+      mode="create"
+      siteId={site.id}
+      canEdit
+      s3Configured={isS3Configured(getEnv())}
+    />
   );
 }
 

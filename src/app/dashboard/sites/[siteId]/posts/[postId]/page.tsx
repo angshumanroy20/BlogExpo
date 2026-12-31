@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { PostEditorForm } from "@/components/posts/post-editor-form";
 import { getDb } from "@/db";
+import { getEnv, isS3Configured } from "@/env";
 import { getServerSession } from "@/lib/auth";
 import { AuthorizationError, hasSitePermission } from "@/lib/authz";
 import { HttpError } from "@/lib/http";
@@ -82,8 +83,10 @@ async function EditPostContent({
       initialSlug={post.slug}
       initialExcerpt={post.excerpt ?? ""}
       initialContentJson={post.contentJson}
+      initialCoverMediaId={post.coverMediaId ?? undefined}
       initialCoverImageUrl={post.coverImageUrl ?? ""}
       initialCoverImageAlt={post.coverImageAlt ?? ""}
+      s3Configured={isS3Configured(getEnv())}
       initialSeoTitle={post.seoTitle ?? ""}
       initialSeoDescription={post.seoDescription ?? ""}
       initialCanonicalUrl={post.canonicalUrl ?? ""}

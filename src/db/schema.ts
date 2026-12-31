@@ -134,23 +134,43 @@ export const twoFactor = pgTable(
  * Root tenant table (also mapped to Better Auth `organization` model).
  * Every tenant-owned table references `sites.id` via a non-null `site_id` FK.
  */
-export const sites = pgTable("sites", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  logo: text("logo"),
-  metadata: text("metadata"),
-  tagline: text("tagline"),
-  accentColor: text("accent_color").default("#18181b"),
-  deletedAt: timestamp("deleted_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
-    .$onUpdate(() => new Date())
-    .notNull(),
-});
+export interface MediaVariantRecord {
+  width: number;
+  height: number;
+  storageKey: string;
+  sizeBytes: number;
+  mimeType: "image/webp";
+}
+
+export const sites = pgTable(
+  "sites",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    logo: text("logo"),
+    metadata: text("metadata"),
+    tagline: text("tagline"),
+    accentColor: text("accent_color").default("#18181b"),
+    storageLimitBytes: bigint("storage_limit_bytes", { mode: "number" })
+      .notNull()
+      .default(104_857_600),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    check(
+      "sites_storage_limit_positive_check",
+      sql`${table.storageLimitBytes} > 0`,
+    ),
+  ],
+);
 
 /**
  * Site memberships (mapped to Better Auth `member` model).
@@ -264,10 +284,18 @@ export const media = pgTable(
       onDelete: "set null",
     }),
     storageKey: text("storage_key").notNull(),
+    originalFilename: text("original_filename"),
     mimeType: text("mime_type").notNull(),
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    totalSizeBytes: bigint("total_size_bytes", { mode: "number" })
+      .notNull()
+      .default(0),
     width: integer("width"),
     height: integer("height"),
+    variants: jsonb("variants")
+      .$type<MediaVariantRecord[]>()
+      .notNull()
+      .default([]),
     altText: text("alt_text").notNull().default(""),
     status: text("status").notNull().default("pending"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),

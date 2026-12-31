@@ -44,6 +44,19 @@ const booleanFlagSchema = z
   .transform((value) => value === "true" || value === "1")
   .optional();
 
+const optionalPositiveInt = z
+  .string()
+  .trim()
+  .transform((value) => (value.length > 0 ? Number.parseInt(value, 10) : undefined))
+  .refine(
+    (value) => value === undefined || (Number.isInteger(value) && value > 0),
+    { message: "Must be a positive integer" },
+  )
+  .optional();
+
+export const DEFAULT_MEDIA_MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+export const DEFAULT_SITE_STORAGE_LIMIT_BYTES = 100 * 1024 * 1024; // 100 MB
+
 export const serverEnvSchema = z
   .object({
     NODE_ENV: z
@@ -65,6 +78,15 @@ export const serverEnvSchema = z
       .trim()
       .transform((value) => (value.length > 0 ? value : undefined))
       .optional(),
+    S3_ENDPOINT: httpUrlSchema.optional(),
+    S3_REGION: z.string().trim().min(1).default("auto"),
+    S3_BUCKET: optionalNonEmpty,
+    S3_ACCESS_KEY_ID: optionalNonEmpty,
+    S3_SECRET_ACCESS_KEY: optionalNonEmpty,
+    S3_PUBLIC_BASE_URL: httpUrlSchema.optional(),
+    S3_FORCE_PATH_STYLE: booleanFlagSchema,
+    MEDIA_MAX_UPLOAD_BYTES: optionalPositiveInt,
+    SITE_STORAGE_LIMIT_BYTES: optionalPositiveInt,
   })
   .superRefine((env, ctx) => {
     const hasGoogleId = Boolean(env.GOOGLE_CLIENT_ID);
@@ -86,6 +108,26 @@ export const serverEnvSchema = z
         path: [hasResendKey ? "EMAIL_FROM" : "RESEND_API_KEY"],
         message: "Both RESEND_API_KEY and EMAIL_FROM must be set together",
       });
+    }
+
+    const s3Required = [
+      ["S3_BUCKET", env.S3_BUCKET],
+      ["S3_ACCESS_KEY_ID", env.S3_ACCESS_KEY_ID],
+      ["S3_SECRET_ACCESS_KEY", env.S3_SECRET_ACCESS_KEY],
+      ["S3_PUBLIC_BASE_URL", env.S3_PUBLIC_BASE_URL],
+    ] as const;
+    const configuredCount = s3Required.filter(([, val]) => Boolean(val)).length;
+    if (configuredCount > 0 && configuredCount < s3Required.length) {
+      for (const [key, val] of s3Required) {
+        if (!val) {
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message:
+              "S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, and S3_PUBLIC_BASE_URL must all be set together",
+          });
+        }
+      }
     }
   });
 
@@ -126,4 +168,13 @@ export function isEmailVerificationRequired(env: ServerEnv): boolean {
     return env.EMAIL_VERIFICATION_REQUIRED;
   }
   return Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
+}
+
+export function isS3Configured(env: ServerEnv): boolean {
+  return Boolean(
+    env.S3_BUCKET &&
+      env.S3_ACCESS_KEY_ID &&
+      env.S3_SECRET_ACCESS_KEY &&
+      env.S3_PUBLIC_BASE_URL,
+  );
 }

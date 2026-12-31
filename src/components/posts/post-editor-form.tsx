@@ -15,6 +15,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  type ClientMediaItem,
+  MediaLibrary,
+} from "@/components/media/media-library";
 import { EMPTY_TIPTAP_DOC, type TiptapDoc } from "@/lib/posts/content";
 import {
   createPostSchema,
@@ -53,8 +57,10 @@ interface PostEditorFormProps {
   initialSlug?: string;
   initialExcerpt?: string;
   initialContentJson?: TiptapDoc;
+  initialCoverMediaId?: string;
   initialCoverImageUrl?: string;
   initialCoverImageAlt?: string;
+  s3Configured?: boolean;
   initialSeoTitle?: string;
   initialSeoDescription?: string;
   initialCanonicalUrl?: string;
@@ -89,8 +95,10 @@ export function PostEditorForm({
   initialSlug = "",
   initialExcerpt = "",
   initialContentJson = EMPTY_TIPTAP_DOC,
+  initialCoverMediaId,
   initialCoverImageUrl = "",
   initialCoverImageAlt = "",
+  s3Configured = false,
   initialSeoTitle = "",
   initialSeoDescription = "",
   initialCanonicalUrl = "",
@@ -122,8 +130,12 @@ export function PostEditorForm({
   const [excerpt, setExcerpt] = useState(initialExcerpt);
   const [contentJson, setContentJson] = useState<TiptapDoc>(initialContentJson);
   const [editorResetKey, setEditorResetKey] = useState(0);
+  const [coverMediaId, setCoverMediaId] = useState<string | null>(
+    initialCoverMediaId ?? null,
+  );
   const [coverImageUrl, setCoverImageUrl] = useState(initialCoverImageUrl);
   const [coverImageAlt, setCoverImageAlt] = useState(initialCoverImageAlt);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [seoTitle, setSeoTitle] = useState(initialSeoTitle);
   const [seoDescription, setSeoDescription] = useState(initialSeoDescription);
   const [canonicalUrl, setCanonicalUrl] = useState(initialCanonicalUrl);
@@ -231,6 +243,7 @@ export function PostEditorForm({
         slug,
         excerpt,
         contentJson,
+        coverMediaId,
         coverImageUrl,
         coverImageAlt,
         seoTitle,
@@ -313,6 +326,7 @@ export function PostEditorForm({
       slug,
       excerpt,
       contentJson,
+      coverMediaId,
       coverImageUrl,
       coverImageAlt,
       seoTitle,
@@ -351,6 +365,7 @@ export function PostEditorForm({
     slug,
     excerpt,
     contentJson,
+    coverMediaId,
     coverImageUrl,
     coverImageAlt,
     seoTitle,
@@ -423,6 +438,7 @@ export function PostEditorForm({
       slug: slug || undefined,
       excerpt,
       contentJson,
+      coverMediaId,
       coverImageUrl,
       coverImageAlt,
       seoTitle,
@@ -847,7 +863,18 @@ export function PostEditorForm({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor={coverUrlId}>Cover image URL</Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor={coverUrlId}>Cover image URL</Label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={!canEdit}
+                        onClick={() => setMediaPickerOpen(true)}
+                      >
+                        Choose from library
+                      </Button>
+                    </div>
                     <Input
                       id={coverUrlId}
                       value={coverImageUrl}
@@ -855,6 +882,7 @@ export function PostEditorForm({
                       placeholder="https://..."
                       onChange={(event) => {
                         markDirty();
+                        setCoverMediaId(null);
                         setCoverImageUrl(event.target.value);
                       }}
                     />
@@ -1077,6 +1105,43 @@ export function PostEditorForm({
           </aside>
         ) : null}
       </div>
+
+      {mediaPickerOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Choose cover image from media library"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-xs"
+        >
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between gap-2 border-b border-border pb-3">
+              <h2 className="text-base font-semibold">
+                Select or upload cover image
+              </h2>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setMediaPickerOpen(false)}
+              >
+                Close
+              </Button>
+            </div>
+            <MediaLibrary
+              siteId={siteId}
+              s3Configured={s3Configured}
+              compact
+              onSelect={(item: ClientMediaItem) => {
+                markDirty();
+                setCoverMediaId(item.id);
+                setCoverImageUrl(item.url);
+                setCoverImageAlt(item.altText);
+                setMediaPickerOpen(false);
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
     </form>
   );
 }

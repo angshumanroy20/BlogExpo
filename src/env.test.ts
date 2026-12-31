@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isEmailVerificationRequired,
   isGoogleAuthConfigured,
+  isS3Configured,
   parseEnv,
 } from "./env";
 
@@ -20,6 +21,7 @@ describe("parseEnv", () => {
       APP_URL: "http://localhost:3000",
       ROOT_DOMAIN: "localhost:3000",
       BETTER_AUTH_SECRET: VALID_SECRET,
+      S3_REGION: "auto",
     });
   });
 
@@ -123,5 +125,30 @@ describe("parseEnv", () => {
     });
     expect(isGoogleAuthConfigured(localDefaults)).toBe(false);
     expect(isEmailVerificationRequired(localDefaults)).toBe(false);
+    expect(isS3Configured(localDefaults)).toBe(false);
+  });
+
+  it("requires S3 storage env vars to be configured together", () => {
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: VALID_SECRET,
+        S3_BUCKET: "blogexpo-media",
+      }),
+    ).toThrow(/S3_ACCESS_KEY_ID/);
+
+    const configured = parseEnv({
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+      BETTER_AUTH_SECRET: VALID_SECRET,
+      S3_ENDPOINT: "https://example-r2.test",
+      S3_REGION: "auto",
+      S3_BUCKET: "blogexpo-media",
+      S3_ACCESS_KEY_ID: "key-placeholder",
+      S3_SECRET_ACCESS_KEY: "secret-placeholder",
+      S3_PUBLIC_BASE_URL: "https://cdn.example.test",
+      S3_FORCE_PATH_STYLE: "true",
+    });
+    expect(isS3Configured(configured)).toBe(true);
+    expect(configured.S3_FORCE_PATH_STYLE).toBe(true);
   });
 });
