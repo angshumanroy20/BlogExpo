@@ -69,7 +69,7 @@ test.describe("editor full lifecycle (requires PostgreSQL)", () => {
       await page.keyboard.type(" Autosaved follow-up text.");
       await expect(
         page.getByTestId("save-status").filter({ visible: true }),
-      ).toContainText(/saved/i, {
+      ).toContainText(/^Saved\b/, {
         timeout: 10_000,
       });
       await page.reload();
