@@ -379,6 +379,12 @@ export const posts = pgTable(
       .on(table.status, table.scheduledAt)
       .where(sql`${table.status} = 'scheduled' AND ${table.deletedAt} IS NULL`),
     index("posts_site_author_idx").on(table.siteId, table.authorId),
+    index("posts_search_tsv_idx")
+      .using(
+        "gin",
+        sql`to_tsvector('english', coalesce(${table.title}, '') || ' ' || coalesce(${table.excerpt}, ''))`,
+      )
+      .where(sql`${table.deletedAt} IS NULL`),
     foreignKey({
       columns: [table.siteId, table.coverMediaId],
       foreignColumns: [media.siteId, media.id],

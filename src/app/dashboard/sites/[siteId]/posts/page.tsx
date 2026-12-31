@@ -14,6 +14,12 @@ import { getDb } from "@/db";
 import { getServerSession } from "@/lib/auth";
 import { AuthorizationError } from "@/lib/authz";
 import { listSitePosts } from "@/lib/posts/repository";
+import {
+  isPostStatus,
+  POST_STATUSES,
+  type PostStatus,
+} from "@/lib/posts/validation";
+import { searchDashboardSitePosts } from "@/lib/search/repository";
 import { getSiteDetailsForMember } from "@/lib/sites/repository";
 import { siteIdSchema } from "@/lib/sites/validation";
 
@@ -23,14 +29,24 @@ export const metadata: Metadata = {
 
 interface PostsPageProps {
   params: Promise<{ siteId: string }>;
+  searchParams: Promise<{ q?: string; status?: string }>;
 }
 
 async function PostsListContent({
   params,
+  searchParams,
 }: {
   params: Promise<{ siteId: string }>;
+  searchParams: Promise<{ q?: string; status?: string }>;
 }) {
   const { siteId } = await params;
+  const sp = await searchParams;
+  const query = (sp.q ?? "").trim().slice(0, 120);
+  const rawStatus = (sp.status ?? "").trim();
+  const statusFilter: PostStatus | undefined = isPostStatus(rawStatus)
+    ? rawStatus
+    : undefined;
+
   const session = await getServerSession();
   if (!session?.user.id) {
     redirect("/sign-in");
@@ -56,7 +72,19 @@ async function PostsListContent({
     throw error;
   }
 
-  const posts = await listSitePosts(db, site.id, session.user.id);
+  const posts = query
+    ? await searchDashboardSitePosts(
+        db,
+        site.id,
+        session.user.id,
+        query,
+        statusFilter,
+      )
+    : (await listSitePosts(db, site.id, session.user.id)).filter(
+        (post) => !statusFilter || post.status === statusFilter,
+      );
+
+  const isFiltered = Boolean(query || statusFilter);
 
   return (
     <div className="space-y-6">
@@ -78,12 +106,66 @@ async function PostsListContent({
         </Link>
       </header>
 
+      <form
+        method="GET"
+        action={`/dashboard/sites/${site.id}/posts`}
+        role="search"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <label htmlFor="dashboard-posts-search" className="sr-only">
+          Search posts
+        </label>
+        <input
+          id="dashboard-posts-search"
+          name="q"
+          type="search"
+          defaultValue={query}
+          maxLength={120}
+          placeholder="Search posts by title, excerpt, or content..."
+          className="min-w-[220px] flex-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        />
+        <label htmlFor="dashboard-posts-status" className="sr-only">
+          Filter by status
+        </label>
+        <select
+          id="dashboard-posts-status"
+          name="status"
+          defaultValue={statusFilter ?? ""}
+          className="rounded-md border border-border bg-background px-3 py-1.5 text-sm capitalize focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          <option value="">All statuses</option>
+          {POST_STATUSES.map((status) => (
+            <option key={status} value={status}>
+              {status.replace("_", " ")}
+            </option>
+          ))}
+        </select>
+        <button
+          type="submit"
+          className={buttonVariants({ variant: "outline", size: "sm" })}
+        >
+          Search
+        </button>
+        {isFiltered ? (
+          <Link
+            href={`/dashboard/sites/${site.id}/posts`}
+            className="px-2 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            Clear
+          </Link>
+        ) : null}
+      </form>
+
       {posts.length === 0 ? (
         <Card>
           <CardHeader>
-            <CardTitle>No posts yet</CardTitle>
+            <CardTitle>
+              {isFiltered ? "No matching posts" : "No posts yet"}
+            </CardTitle>
             <CardDescription>
-              Start a draft in the editor and publish when ready.
+              {isFiltered
+                ? "Try a different keyword or status filter."
+                : "Start a draft in the editor and publish when ready."}
             </CardDescription>
           </CardHeader>
         </Card>
@@ -116,7 +198,7 @@ async function PostsListContent({
   );
 }
 
-export default function PostsPage({ params }: PostsPageProps) {
+export default function PostsPage({ params, searchParams }: PostsPageProps) {
   return (
     <main className="mx-auto max-w-4xl px-6 py-12">
       <Suspense
@@ -124,7 +206,7 @@ export default function PostsPage({ params }: PostsPageProps) {
           <p className="text-sm text-muted-foreground">Loading posts...</p>
         }
       >
-        <PostsListContent params={params} />
+        <PostsListContent params={params} searchParams={searchParams} />
       </Suspense>
     </main>
   );

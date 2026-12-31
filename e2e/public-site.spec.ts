@@ -138,4 +138,36 @@ test.describe("public multi-tenant site (requires seeded PostgreSQL)", () => {
     expect(postOg.status()).toBe(200);
     expect(postOg.headers()["content-type"]).toContain("image/png");
   });
+
+  test("renders approved threaded comments, hides pending comments, and isolates public full-text search", async ({
+    page,
+  }) => {
+    // 1. Approved comment + reply visible; pending comment hidden
+    await page.goto(`${ACME_ORIGIN}/faster-blog-without-plugins`);
+    const commentsSection = page.locator("#comments");
+    await expect(
+      commentsSection.getByRole("heading", { name: /comments \(2\)/i }),
+    ).toBeVisible();
+    await expect(commentsSection.getByText("Reader Sam")).toBeVisible();
+    await expect(commentsSection.getByText("Maya Patel")).toBeVisible();
+    await expect(commentsSection.getByText("Guest Alex")).toHaveCount(0);
+
+    // 2. Public full-text search matches published post on this site
+    await page.goto(`${ACME_ORIGIN}/search?q=plugins`);
+    await expect(
+      page.getByRole("link", {
+        name: /why we built a faster blog without plugins/i,
+      }),
+    ).toBeVisible();
+
+    // 3. Drafts, scheduled posts, and other-tenant posts NEVER appear in public search
+    for (const secretQuery of [
+      "calm+editorial",
+      "postgres+indexing",
+      "field+notes",
+    ]) {
+      await page.goto(`${ACME_ORIGIN}/search?q=${secretQuery}`);
+      await expect(page.getByText(/no published posts matched/i)).toBeVisible();
+    }
+  });
 });

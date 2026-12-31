@@ -123,6 +123,12 @@ async function PublicShell({
                 </Link>
               );
             })}
+            <Link
+              href="/search"
+              className="opacity-75 transition-opacity hover:opacity-100"
+            >
+              Search
+            </Link>
             <a
               href="/rss.xml"
               className="opacity-75 transition-opacity hover:opacity-100"

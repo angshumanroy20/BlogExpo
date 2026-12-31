@@ -67,6 +67,7 @@ async function SiteDetailContent({
   const canEditSettings = hasSitePermission(ctx, "site:update_settings");
   const canViewAuditLogs = hasSitePermission(ctx, "site:view_audit_log");
   const canInvite = hasSitePermission(ctx, "member:invite");
+  const canModerateComments = hasSitePermission(ctx, "post:publish");
 
   const [members, invitations, logs] = await Promise.all([
     listSiteMembers(db, site.id, session.user.id),
@@ -111,6 +112,14 @@ async function SiteDetailContent({
           >
             Manage posts
           </Link>
+          {canModerateComments ? (
+            <Link
+              href={`/dashboard/sites/${site.id}/comments`}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              Comments
+            </Link>
+          ) : null}
           <Link
             href={`/dashboard/sites/${site.id}/media`}
             className={buttonVariants({ variant: "outline", size: "sm" })}

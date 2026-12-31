@@ -15,6 +15,10 @@ import {
 } from "@/db/schema";
 import type { TiptapDoc } from "@/lib/posts/content";
 import {
+  listApprovedCommentsForPost,
+  type PublicCommentNode,
+} from "@/lib/comments/repository";
+import {
   resolveThemeConfig,
   type SiteThemeConfig,
 } from "@/lib/themes/contract";
@@ -942,4 +946,19 @@ export async function getCachedRssPosts(
     publishedAt: card.publishedAt,
     categories: card.categories.map((cat) => cat.name),
   }));
+}
+
+export async function getCachedApprovedComments(
+  siteId: string,
+  postId: string,
+  postSlug: string,
+): Promise<PublicCommentNode[]> {
+  "use cache";
+  const normalizedSlug = postSlug.trim().toLowerCase();
+  cacheLife("hours");
+  cacheTag(
+    siteCacheTags.site(siteId),
+    siteCacheTags.post(siteId, normalizedSlug),
+  );
+  return listApprovedCommentsForPost(getDb(), siteId, postId);
 }

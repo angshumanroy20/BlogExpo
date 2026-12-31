@@ -1,0 +1,1 @@
+CREATE INDEX "posts_search_tsv_idx" ON "posts" USING gin (to_tsvector('english', coalesce("title", '') || ' ' || coalesce("excerpt", ''))) WHERE "posts"."deleted_at" IS NULL;

@@ -3,9 +3,11 @@ import Link from "next/link";
 import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { PostContentRenderer } from "@/components/posts/post-content-renderer";
+import { CommentSection } from "@/components/public/comment-section";
 import { isSafeImageSrc } from "@/lib/posts/content";
 import { getPublicSiteOrigin } from "@/lib/public/origin";
 import {
+  getCachedApprovedComments,
   getCachedPublicPage,
   getCachedPublicPost,
   getCachedPublicSite,
@@ -160,6 +162,11 @@ async function PublicSlugContent({ params }: PublicSlugPageProps) {
     const singleSlug = slug[0];
     const post = await getCachedPublicPost(site.id, singleSlug);
     if (post) {
+      const approvedComments = await getCachedApprovedComments(
+        site.id,
+        post.id,
+        post.slug,
+      );
       const dateLabel = formatDate(post.publishedAt);
       const safeCover =
         post.coverImageUrl && isSafeImageSrc(post.coverImageUrl)
@@ -186,7 +193,8 @@ async function PublicSlugContent({ params }: PublicSlugPageProps) {
       });
 
       return (
-        <article className="mx-auto max-w-2xl space-y-8">
+        <>
+          <article className="mx-auto max-w-2xl space-y-8">
           <script
             type="application/ld+json"
             dangerouslySetInnerHTML={{ __html: safeJsonLdStringify(jsonLd) }}
@@ -277,7 +285,15 @@ async function PublicSlugContent({ params }: PublicSlugPageProps) {
               ))}
             </footer>
           ) : null}
-        </article>
+          </article>
+
+          <div className="mt-12">
+            <CommentSection
+              postSlug={post.slug}
+              initialComments={approvedComments}
+            />
+          </div>
+        </>
       );
     }
 
