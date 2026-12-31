@@ -133,7 +133,15 @@ export async function generateMetadata({
     };
   }
 
-  return { title: `Not found — ${site.name}` };
+  const redirectTarget = await getCachedSiteRedirect(
+    site.id,
+    normalizePath(slug),
+  );
+  if (redirectTarget) {
+    return {};
+  }
+
+  notFound();
 }
 
 async function PublicSlugContent({ params }: PublicSlugPageProps) {

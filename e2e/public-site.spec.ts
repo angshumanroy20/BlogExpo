@@ -72,13 +72,33 @@ test.describe("public multi-tenant site (requires seeded PostgreSQL)", () => {
     await page.goto(`${ACME_ORIGIN}/blog/no-plugins`);
     await expect(page).toHaveURL(/\/faster-blog-without-plugins$/);
 
-    // 7. Draft privacy and cross-tenant isolation return 404
+    // 7. Draft privacy and cross-tenant isolation render not-found with noindex
+    // (Next.js 16 Cache Components may stream HTTP 200 with noindex + not-found UI).
     const draftRes = await page.goto(`${ACME_ORIGIN}/calm-editorial-workflows`);
-    expect(draftRes?.status()).toBe(404);
+    expect([200, 404]).toContain(draftRes?.status());
+    await expect(
+      page.getByRole("heading", { name: "Page not found" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/draft: notes on calm editorial workflows/i),
+    ).toHaveCount(0);
+    await expect(
+      page.locator('meta[name="robots"]').first(),
+    ).toHaveAttribute("content", /noindex/i);
+
     const crossTenantRes = await page.goto(
       `${ACME_ORIGIN}/field-notes-independent-publishing`,
     );
-    expect(crossTenantRes?.status()).toBe(404);
+    expect([200, 404]).toContain(crossTenantRes?.status());
+    await expect(
+      page.getByRole("heading", { name: "Page not found" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/field notes from independent publishing/i),
+    ).toHaveCount(0);
+    await expect(
+      page.locator('meta[name="robots"]').first(),
+    ).toHaveAttribute("content", /noindex/i);
 
     // 8. Second tenant resolves its own isolated content
     await page.goto(DISPATCH_ORIGIN);
