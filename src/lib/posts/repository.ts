@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, inArray, isNull, lte, max } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, max, sql } from "drizzle-orm";
 import {
   auditLogs,
   posts,
@@ -262,6 +262,7 @@ export async function createSitePost(
 
   const slug = input.slug ?? derivePostSlug(input.title);
   const readingTimeMinutes = calculateReadingTimeMinutes(input.contentJson);
+  const now = new Date();
 
   return db.transaction(async (tx) => {
     const inserted = await tx
@@ -283,6 +284,8 @@ export async function createSitePost(
         ogImageMediaId: input.ogImageMediaId ?? null,
         noIndex: input.noIndex ?? false,
         readingTimeMinutes,
+        createdAt: now,
+        updatedAt: now,
       })
       .returning();
 
@@ -383,8 +386,12 @@ export async function updateSitePost(
     );
   }
 
+  // Guarantee monotonic millisecond timestamps so concurrent edits inside the same ms still conflict.
+  const nextUpdatedAt = new Date(
+    Math.max(Date.now(), existing.updatedAt.getTime() + 1),
+  );
   const patch: Partial<typeof posts.$inferInsert> = {
-    updatedAt: new Date(),
+    updatedAt: nextUpdatedAt,
   };
   if (input.title !== undefined) {
     patch.title = input.title;
@@ -431,8 +438,11 @@ export async function updateSitePost(
       isNull(posts.deletedAt),
     ];
     // Atomic optimistic concurrency guard prevents two simultaneous tabs overwriting each other.
+    // Compare at millisecond precision because JS Date truncates PostgreSQL timestamptz microseconds.
     if (expectedDate) {
-      whereClauses.push(eq(posts.updatedAt, expectedDate));
+      whereClauses.push(
+        sql`date_trunc('milliseconds', ${posts.updatedAt}) = ${expectedDate.toISOString()}::timestamptz`,
+      );
     }
 
     const updated = await tx
