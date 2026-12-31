@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { getServerSession } from "@/lib/auth";
 import { handleApiError } from "@/lib/http";
+import { revalidateSitePublicCache } from "@/lib/public/revalidate";
 import {
   deleteSiteWithConfirmation,
   getSiteDetailsForMember,
@@ -59,6 +60,10 @@ export async function PATCH(
       session.user.id,
       input,
     );
+    revalidateSitePublicCache(validSiteId, {
+      siteSlug: site.slug,
+      includePages: true,
+    });
     return NextResponse.json({ site }, { status: 200 });
   } catch (error) {
     return handleApiError(error);
@@ -88,6 +93,12 @@ export async function DELETE(
       session.user.id,
       input.confirmSlug,
     );
+    revalidateSitePublicCache(validSiteId, {
+      siteSlug: input.confirmSlug,
+      includePages: true,
+      includeTaxonomies: true,
+      includeRedirects: true,
+    });
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     return handleApiError(error);

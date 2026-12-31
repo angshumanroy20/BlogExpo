@@ -92,6 +92,8 @@ function renderInlineNodes(
             alt={node.attrs.alt ?? ""}
             title={node.attrs.title ?? undefined}
             loading="lazy"
+            decoding="async"
+            sizes="(max-width: 768px) 100vw, 768px"
             className="my-4 h-auto max-w-full rounded-lg border border-border"
           />
         );
@@ -201,8 +203,12 @@ function renderBlockNodes(
               src={node.attrs.src}
               alt={node.attrs.alt ?? ""}
               title={node.attrs.title ?? undefined}
+              width={1200}
+              height={675}
               loading="lazy"
-              className="h-auto max-w-full rounded-lg border border-border"
+              decoding="async"
+              sizes="(max-width: 768px) 100vw, 768px"
+              className="h-auto w-full rounded-lg border border-border object-cover"
             />
             {node.attrs.alt ? (
               <figcaption className="text-center text-xs text-muted-foreground">

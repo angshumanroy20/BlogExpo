@@ -83,3 +83,42 @@ jobs:
         env:
           PLAYWRIGHT_EXPECT_DB: "1"
         run: pnpm test:e2e
+
+      - name: Measure Lighthouse scores on public site
+        run: |
+          CHROME_PATH="$(find "$HOME/.cache/ms-playwright" -name chrome -type f 2>/dev/null | head -n 1)"
+          if [ -z "$CHROME_PATH" ]; then
+            echo "::warning title=Lighthouse::Playwright Chromium binary not found"
+            exit 0
+          fi
+          PORT=3000 NODE_ENV=production node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >/tmp/next-lh.log 2>&1 &
+          NEXT_PID=$!
+          trap 'kill $NEXT_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          for target in "home|http://acme-notes.localhost:3000/" "post|http://acme-notes.localhost:3000/faster-blog-without-plugins"; do
+            NAME="${target%%|*}"
+            URL="${target#*|}"
+            OUT="/tmp/lh-${NAME}.json"
+            CHROME_PATH="$CHROME_PATH" npx --yes lighthouse "$URL" \
+              --chrome-flags="--headless=new --no-sandbox --disable-dev-shm-usage" \
+              --output=json --output-path="$OUT" \
+              --only-categories=performance,accessibility,best-practices,seo \
+              --quiet || true
+            if [ -f "$OUT" ]; then
+              node -e '
+                const fs = require("fs");
+                const name = process.argv[1];
+                const r = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+                const c = r.categories;
+                const a = r.audits;
+                const pct = (k) => Math.round((c[k]?.score ?? 0) * 100);
+                const msg = `perf=${pct("performance")} a11y=${pct("accessibility")} bp=${pct("best-practices")} seo=${pct("seo")} LCP=${a["largest-contentful-paint"]?.displayValue ?? "n/a"} CLS=${a["cumulative-layout-shift"]?.displayValue ?? "n/a"} TBT=${a["total-blocking-time"]?.displayValue ?? "n/a"} FCP=${a["first-contentful-paint"]?.displayValue ?? "n/a"}`;
+                console.log(`::notice title=Lighthouse (${name})::${msg}`);
+              ' "$NAME" "$OUT"
+            fi
+          done

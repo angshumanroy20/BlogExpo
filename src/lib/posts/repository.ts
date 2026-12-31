@@ -4,6 +4,7 @@ import {
   auditLogs,
   posts,
   postTags,
+  redirects,
   revisions,
   tags,
   user,
@@ -337,6 +338,7 @@ export async function updateSitePost(
 ): Promise<{
   id: string;
   slug: string;
+  previousSlug: string;
   readingTimeMinutes: number;
   updatedAt: Date;
 }> {
@@ -470,6 +472,52 @@ export async function updateSitePost(
       throw new HttpError(404, "Post not found");
     }
 
+    if (existing.status === "published" && row.slug !== existing.slug) {
+      const oldPath = `/${existing.slug}`;
+      const newPath = `/${row.slug}`;
+
+      // Remove reverse redirect to prevent loops when renaming A -> B -> A.
+      await tx
+        .delete(redirects)
+        .where(
+          and(
+            eq(redirects.siteId, ctx.siteId),
+            eq(redirects.fromPath, newPath),
+          ),
+        );
+
+      // Flatten existing redirect chains pointing to the old slug.
+      await tx
+        .update(redirects)
+        .set({ toPath: newPath, updatedAt: nextUpdatedAt })
+        .where(
+          and(
+            eq(redirects.siteId, ctx.siteId),
+            eq(redirects.toPath, oldPath),
+          ),
+        );
+
+      await tx
+        .insert(redirects)
+        .values({
+          siteId: ctx.siteId,
+          fromPath: oldPath,
+          toPath: newPath,
+          statusCode: 301,
+          isActive: true,
+          updatedAt: nextUpdatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [redirects.siteId, redirects.fromPath],
+          set: {
+            toPath: newPath,
+            statusCode: 301,
+            isActive: true,
+            updatedAt: nextUpdatedAt,
+          },
+        });
+    }
+
     if (input.saveRevision) {
       await insertPostRevisionSnapshot(tx, {
         siteId: ctx.siteId,
@@ -486,6 +534,7 @@ export async function updateSitePost(
     return {
       id: row.id,
       slug: row.slug,
+      previousSlug: existing.slug,
       readingTimeMinutes: row.readingTimeMinutes,
       updatedAt: row.updatedAt,
     };
@@ -501,6 +550,7 @@ export async function transitionSitePostStatus(
   scheduledAtIso?: string,
 ): Promise<{
   id: string;
+  slug: string;
   status: PostStatus;
   scheduledAt: Date | null;
   publishedAt: Date | null;
@@ -640,6 +690,7 @@ export async function transitionSitePostStatus(
 
     return {
       id: row.id,
+      slug: existing.slug,
       status: nextStatus,
       scheduledAt: row.scheduledAt,
       publishedAt: row.publishedAt,

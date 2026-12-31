@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { getServerSession } from "@/lib/auth";
 import { handleApiError } from "@/lib/http";
+import { revalidateSitePublicCache } from "@/lib/public/revalidate";
 import { restorePostRevision } from "@/lib/posts/repository";
 import { postIdSchema, revisionIdSchema } from "@/lib/posts/validation";
 import { siteIdSchema } from "@/lib/sites/validation";
@@ -35,6 +36,10 @@ export async function POST(
       validPostId,
       validRevisionId,
     );
+    revalidateSitePublicCache(validSiteId, {
+      postSlugs: [post.slug],
+      includeTaxonomies: true,
+    });
     return NextResponse.json({ post }, { status: 200 });
   } catch (error) {
     return handleApiError(error);

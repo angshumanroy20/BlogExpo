@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { getServerSession } from "@/lib/auth";
 import { handleApiError } from "@/lib/http";
+import { revalidateSitePublicCache } from "@/lib/public/revalidate";
 import { listPostTags, syncPostTags } from "@/lib/posts/repository";
 import { postIdSchema, syncPostTagsSchema } from "@/lib/posts/validation";
 import { siteIdSchema } from "@/lib/sites/validation";
@@ -58,6 +59,7 @@ export async function PUT(
       validPostId,
       input.tags,
     );
+    revalidateSitePublicCache(validSiteId, { includeTaxonomies: true });
     return NextResponse.json({ tags }, { status: 200 });
   } catch (error) {
     return handleApiError(error);

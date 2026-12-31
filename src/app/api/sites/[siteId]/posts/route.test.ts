@@ -28,6 +28,9 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/db", () => ({
   getDb: getDbMock,
 }));
+vi.mock("@/lib/public/revalidate", () => ({
+  revalidateSitePublicCache: vi.fn(),
+}));
 vi.mock("@/lib/posts/repository", () => ({
   listSitePosts: listSitePostsMock,
   createSitePost: createSitePostMock,

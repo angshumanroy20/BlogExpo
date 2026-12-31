@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { getServerSession } from "@/lib/auth";
 import { handleApiError } from "@/lib/http";
+import { revalidateSitePublicCache } from "@/lib/public/revalidate";
 import {
   deleteSitePost,
   getSitePostById,
@@ -62,6 +63,11 @@ export async function PATCH(
       validPostId,
       input,
     );
+    revalidateSitePublicCache(validSiteId, {
+      postSlugs: [post.slug, post.previousSlug],
+      includeRedirects: post.slug !== post.previousSlug,
+      includeTaxonomies: true,
+    });
     return NextResponse.json({ post }, { status: 200 });
   } catch (error) {
     return handleApiError(error);
@@ -91,6 +97,7 @@ export async function DELETE(
       session.user.id,
       validPostId,
     );
+    revalidateSitePublicCache(validSiteId, { includeTaxonomies: true });
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     return handleApiError(error);
