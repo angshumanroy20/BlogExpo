@@ -65,6 +65,7 @@ interface PostEditorFormProps {
   initialSeoDescription?: string;
   initialCanonicalUrl?: string;
   initialNoIndex?: boolean;
+  initialIsPaid?: boolean;
   initialTags?: string[];
   initialStatus?: PostStatus;
   initialScheduledAt?: string;
@@ -103,6 +104,7 @@ export function PostEditorForm({
   initialSeoDescription = "",
   initialCanonicalUrl = "",
   initialNoIndex = false,
+  initialIsPaid = false,
   initialTags = [],
   initialStatus = "draft",
   initialScheduledAt,
@@ -140,6 +142,7 @@ export function PostEditorForm({
   const [seoDescription, setSeoDescription] = useState(initialSeoDescription);
   const [canonicalUrl, setCanonicalUrl] = useState(initialCanonicalUrl);
   const [noIndex, setNoIndex] = useState(initialNoIndex);
+  const [isPaid, setIsPaid] = useState(initialIsPaid);
   const [tagsInput, setTagsInput] = useState(initialTags.join(", "));
   const [savedTags, setSavedTags] = useState<string[]>(initialTags);
   const [status, setStatus] = useState<PostStatus>(initialStatus);
@@ -250,6 +253,7 @@ export function PostEditorForm({
         seoDescription,
         canonicalUrl,
         noIndex,
+        isPaid,
         ...(updatedAt ? { expectedUpdatedAt: updatedAt } : {}),
         ...(saveRevision
           ? { saveRevision: true, revisionSummary: "Manual save" }
@@ -333,6 +337,7 @@ export function PostEditorForm({
       seoDescription,
       canonicalUrl,
       noIndex,
+      isPaid,
       updatedAt,
       router,
       panelOpen,
@@ -372,6 +377,7 @@ export function PostEditorForm({
     seoDescription,
     canonicalUrl,
     noIndex,
+    isPaid,
     persistEdit,
   ]);
 
@@ -445,6 +451,7 @@ export function PostEditorForm({
       seoDescription,
       canonicalUrl,
       noIndex,
+      isPaid,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "Check post fields");
@@ -987,6 +994,19 @@ export function PostEditorForm({
                       }}
                     />
                     <span>Hide from search engines (noindex)</span>
+                  </label>
+
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={isPaid}
+                      disabled={!canEdit}
+                      onChange={(event) => {
+                        markDirty();
+                        setIsPaid(event.target.checked);
+                      }}
+                    />
+                    <span>Members-only paid post (paywall)</span>
                   </label>
 
                   {mode === "edit" && canPublish ? (

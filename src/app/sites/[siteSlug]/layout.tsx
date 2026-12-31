@@ -124,6 +124,18 @@ async function PublicShell({
               );
             })}
             <Link
+              href="/subscribe"
+              className="opacity-75 transition-opacity hover:opacity-100"
+            >
+              Subscribe
+            </Link>
+            <Link
+              href="/membership"
+              className="opacity-75 transition-opacity hover:opacity-100"
+            >
+              Membership
+            </Link>
+            <Link
               href="/search"
               className="opacity-75 transition-opacity hover:opacity-100"
             >

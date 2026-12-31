@@ -72,6 +72,7 @@ export interface PublicPostFull extends PublicPostCard {
   seoDescription: string | null;
   canonicalUrl: string | null;
   noIndex: boolean;
+  isPaid: boolean;
   updatedAt: string;
 }
 
@@ -444,6 +445,7 @@ export async function getCachedPublicPost(
       seoDescription: posts.seoDescription,
       canonicalUrl: posts.canonicalUrl,
       noIndex: posts.noIndex,
+      isPaid: posts.isPaid,
       readingTimeMinutes: posts.readingTimeMinutes,
       authorId: posts.authorId,
       authorName: user.name,
@@ -479,6 +481,7 @@ export async function getCachedPublicPost(
     seoDescription: row.seoDescription,
     canonicalUrl: row.canonicalUrl,
     noIndex: row.noIndex,
+    isPaid: row.isPaid,
     updatedAt: row.updatedAt.toISOString(),
   };
 }

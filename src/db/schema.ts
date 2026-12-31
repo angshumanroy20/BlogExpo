@@ -4,6 +4,7 @@ import {
   bigint,
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -355,6 +356,7 @@ export const posts = pgTable(
     canonicalUrl: text("canonical_url"),
     ogImageMediaId: uuid("og_image_media_id"),
     noIndex: boolean("no_index").notNull().default(false),
+    isPaid: boolean("is_paid").notNull().default(false),
     readingTimeMinutes: integer("reading_time_minutes").notNull().default(1),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
     publishedAt: timestamp("published_at", { withTimezone: true }),
@@ -801,11 +803,261 @@ export const siteDomains = pgTable(
   ],
 );
 
+/**
+ * Newsletter campaigns — unique (site_id, post_id) guarantees a post is never queued or sent twice.
+ */
+export const newsletterCampaigns = pgTable(
+  "newsletter_campaigns",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    postId: uuid("post_id").notNull(),
+    createdByUserId: uuid("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    subject: text("subject").notNull(),
+    status: text("status").notNull().default("queued"),
+    totalRecipients: integer("total_recipients").notNull().default(0),
+    sentCount: integer("sent_count").notNull().default(0),
+    failedCount: integer("failed_count").notNull().default(0),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    unique("newsletter_campaigns_site_id_id_uidx").on(table.siteId, table.id),
+    uniqueIndex("newsletter_campaigns_site_post_uidx").on(
+      table.siteId,
+      table.postId,
+    ),
+    index("newsletter_campaigns_site_status_idx").on(
+      table.siteId,
+      table.status,
+      table.createdAt,
+    ),
+    foreignKey({
+      columns: [table.siteId, table.postId],
+      foreignColumns: [posts.siteId, posts.id],
+      name: "newsletter_campaigns_site_post_fk",
+    }).onDelete("cascade"),
+    check(
+      "newsletter_campaigns_status_check",
+      sql`${table.status} IN ('queued', 'processing', 'sent', 'failed')`,
+    ),
+  ],
+);
+
+/**
+ * Per-recipient newsletter delivery ledger enforcing exactly-once sends per campaign & subscriber.
+ */
+export const newsletterDeliveries = pgTable(
+  "newsletter_deliveries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    campaignId: uuid("campaign_id").notNull(),
+    subscriberId: uuid("subscriber_id")
+      .notNull()
+      .references(() => subscribers.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("pending"),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("newsletter_deliveries_campaign_subscriber_uidx").on(
+      table.campaignId,
+      table.subscriberId,
+    ),
+    index("newsletter_deliveries_pending_idx")
+      .on(table.status, table.createdAt)
+      .where(sql`${table.status} = 'pending'`),
+    index("newsletter_deliveries_site_campaign_idx").on(
+      table.siteId,
+      table.campaignId,
+      table.status,
+    ),
+    foreignKey({
+      columns: [table.siteId, table.campaignId],
+      foreignColumns: [newsletterCampaigns.siteId, newsletterCampaigns.id],
+      name: "newsletter_deliveries_site_campaign_fk",
+    }).onDelete("cascade"),
+    check(
+      "newsletter_deliveries_status_check",
+      sql`${table.status} IN ('pending', 'sending', 'sent', 'failed')`,
+    ),
+  ],
+);
+
+/**
+ * Per-site paid membership plan configuration (Stripe).
+ */
+export const membershipPlans = pgTable(
+  "membership_plans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    priceCents: integer("price_cents").notNull(),
+    currency: text("currency").notNull().default("usd"),
+    interval: text("interval").notNull().default("month"),
+    stripeProductId: text("stripe_product_id"),
+    stripePriceId: text("stripe_price_id"),
+    isActive: boolean("is_active").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    unique("membership_plans_site_id_id_uidx").on(table.siteId, table.id),
+    uniqueIndex("membership_plans_site_uidx").on(table.siteId),
+    check("membership_plans_price_positive_check", sql`${table.priceCents} > 0`),
+    check(
+      "membership_plans_interval_check",
+      sql`${table.interval} IN ('month', 'year')`,
+    ),
+    check(
+      "membership_plans_currency_len_check",
+      sql`char_length(${table.currency}) = 3`,
+    ),
+  ],
+);
+
+/**
+ * Per-site paid reader memberships synced exclusively via verified Stripe webhooks.
+ */
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    planId: uuid("plan_id"),
+    stripeCustomerId: text("stripe_customer_id"),
+    stripeSubscriptionId: text("stripe_subscription_id"),
+    status: text("status").notNull().default("incomplete"),
+    currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+    cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("memberships_site_user_uidx").on(table.siteId, table.userId),
+    uniqueIndex("memberships_stripe_subscription_uidx")
+      .on(table.stripeSubscriptionId)
+      .where(sql`${table.stripeSubscriptionId} IS NOT NULL`),
+    index("memberships_site_status_idx").on(table.siteId, table.status),
+    foreignKey({
+      columns: [table.siteId, table.planId],
+      foreignColumns: [membershipPlans.siteId, membershipPlans.id],
+      name: "memberships_site_plan_fk",
+    }).onDelete("set null"),
+    check(
+      "memberships_status_check",
+      sql`${table.status} IN ('incomplete', 'trialing', 'active', 'past_due', 'canceled', 'unpaid')`,
+    ),
+  ],
+);
+
+/**
+ * Stripe webhook event idempotency ledger.
+ */
+export const stripeWebhookEvents = pgTable("stripe_webhook_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  stripeEventId: text("stripe_event_id").notNull().unique(),
+  eventType: text("event_type").notNull(),
+  siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
+  processedAt: timestamp("processed_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+/**
+ * Privacy-friendly daily aggregated analytics (zero cookies, zero IP addresses,
+ * zero user agents, referrer stripped to external hostname only).
+ */
+export const pageViewsDaily = pgTable(
+  "page_views_daily",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    postId: uuid("post_id"),
+    path: text("path").notNull(),
+    viewDate: date("view_date").notNull(),
+    referrerHost: text("referrer_host").notNull().default(""),
+    views: bigint("views", { mode: "number" }).notNull().default(1),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("page_views_daily_bucket_uidx").on(
+      table.siteId,
+      table.path,
+      table.viewDate,
+      table.referrerHost,
+    ),
+    index("page_views_daily_site_date_idx").on(table.siteId, table.viewDate),
+    index("page_views_daily_site_post_date_idx")
+      .on(table.siteId, table.postId, table.viewDate)
+      .where(sql`${table.postId} IS NOT NULL`),
+    foreignKey({
+      columns: [table.siteId, table.postId],
+      foreignColumns: [posts.siteId, posts.id],
+      name: "page_views_daily_site_post_fk",
+    }).onDelete("cascade"),
+    check("page_views_daily_non_negative_check", sql`${table.views} >= 0`),
+  ],
+);
+
 export type User = typeof user.$inferSelect;
 export type TwoFactor = typeof twoFactor.$inferSelect;
 export type Site = typeof sites.$inferSelect;
 export type NewSite = typeof sites.$inferInsert;
 export type SiteDomain = typeof siteDomains.$inferSelect;
+export type NewsletterCampaign = typeof newsletterCampaigns.$inferSelect;
+export type NewsletterDelivery = typeof newsletterDeliveries.$inferSelect;
+export type MembershipPlan = typeof membershipPlans.$inferSelect;
+export type Membership = typeof memberships.$inferSelect;
+export type StripeWebhookEvent = typeof stripeWebhookEvents.$inferSelect;
+export type PageViewDaily = typeof pageViewsDaily.$inferSelect;
 export type SiteMember = typeof siteMembers.$inferSelect;
 export type SiteInvitation = typeof siteInvitations.$inferSelect;
 export type AuditLog = typeof auditLogs.$inferSelect;

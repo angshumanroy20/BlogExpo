@@ -3,6 +3,7 @@ import {
   isEmailVerificationRequired,
   isGoogleAuthConfigured,
   isS3Configured,
+  isStripeConfigured,
   parseEnv,
 } from "./env";
 
@@ -150,5 +151,41 @@ describe("parseEnv", () => {
     });
     expect(isS3Configured(configured)).toBe(true);
     expect(configured.S3_FORCE_PATH_STYLE).toBe(true);
+  });
+
+  it("validates paired Stripe keys and CRON_SECRET", () => {
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: VALID_SECRET,
+        STRIPE_SECRET_KEY: "sk_test_placeholder",
+      }),
+    ).toThrow(/STRIPE_WEBHOOK_SECRET/);
+
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: VALID_SECRET,
+        STRIPE_SECRET_KEY: "pk_wrong_prefix",
+        STRIPE_WEBHOOK_SECRET: "whsec_placeholder",
+      }),
+    ).toThrow(/STRIPE_SECRET_KEY/);
+
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+        BETTER_AUTH_SECRET: VALID_SECRET,
+        CRON_SECRET: "too-short",
+      }),
+    ).toThrow(/CRON_SECRET/);
+
+    const configured = parseEnv({
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
+      BETTER_AUTH_SECRET: VALID_SECRET,
+      STRIPE_SECRET_KEY: "sk_test_placeholder",
+      STRIPE_WEBHOOK_SECRET: "whsec_placeholder",
+      CRON_SECRET: "x".repeat(24),
+    });
+    expect(isStripeConfigured(configured)).toBe(true);
   });
 });

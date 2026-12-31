@@ -39,6 +39,18 @@ export interface DashboardSearchResultItem {
 
 const DELETED_AUTHOR_LABEL = "Deleted author";
 
+function buildPublicWeightedVectorSql() {
+  // Never index the gated body of paid posts into public search so readers
+  // cannot probe paywalled content via search queries.
+  return sql`(
+    setweight(to_tsvector('english', coalesce(${posts.title}, '')), 'A') ||
+    setweight(to_tsvector('english', coalesce(${posts.excerpt}, '')), 'B') ||
+    CASE WHEN ${posts.isPaid} THEN to_tsvector('english', '')
+         ELSE setweight(to_tsvector('english', coalesce(${posts.contentJson}::text, '')), 'C')
+    END
+  )`;
+}
+
 function buildWeightedVectorSql() {
   return sql`(
     setweight(to_tsvector('english', coalesce(${posts.title}, '')), 'A') ||
@@ -63,7 +75,7 @@ export async function searchPublicSitePosts(
     return [];
   }
   const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 30);
-  const tsv = buildWeightedVectorSql();
+  const tsv = buildPublicWeightedVectorSql();
   const tsq = sql`websearch_to_tsquery('english', ${q})`;
   const rankExpr = sql<number>`ts_rank(${tsv}, ${tsq})`;
 

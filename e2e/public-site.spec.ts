@@ -170,4 +170,39 @@ test.describe("public multi-tenant site (requires seeded PostgreSQL)", () => {
       await expect(page.getByText(/no published posts matched/i)).toBeVisible();
     }
   });
+
+  test("serves subscribe, membership, and cookie-free analytics beacon endpoints", async ({
+    page,
+    request,
+  }) => {
+    await page.goto(`${ACME_ORIGIN}/subscribe`);
+    await expect(
+      page.getByRole("heading", { name: /subscribe to acme notes/i }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /subscribe by email/i }),
+    ).toBeVisible();
+
+    await page.goto(`${ACME_ORIGIN}/membership`);
+    await expect(
+      page.getByRole("heading", { name: /acme notes membership/i }),
+    ).toBeVisible();
+
+    const beaconRes = await request.post(
+      `${ACME_ORIGIN}/api/public/analytics/view`,
+      {
+        headers: {
+          "content-type": "application/json",
+          "user-agent": "Mozilla/5.0 Firefox/135.0",
+        },
+        data: {
+          path: "/faster-blog-without-plugins",
+          postSlug: "faster-blog-without-plugins",
+          referrer: "https://news.ycombinator.com/item?id=1",
+        },
+      },
+    );
+    expect(beaconRes.status()).toBe(204);
+    expect(beaconRes.headers()["set-cookie"]).toBeUndefined();
+  });
 });

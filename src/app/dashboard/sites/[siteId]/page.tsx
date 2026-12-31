@@ -113,11 +113,33 @@ async function SiteDetailContent({
             Manage posts
           </Link>
           {canModerateComments ? (
+            <>
+              <Link
+                href={`/dashboard/sites/${site.id}/comments`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                Comments
+              </Link>
+              <Link
+                href={`/dashboard/sites/${site.id}/newsletter`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                Newsletter
+              </Link>
+            </>
+          ) : null}
+          <Link
+            href={`/dashboard/sites/${site.id}/analytics`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Analytics
+          </Link>
+          {canEditSettings ? (
             <Link
-              href={`/dashboard/sites/${site.id}/comments`}
+              href={`/dashboard/sites/${site.id}/memberships`}
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
-              Comments
+              Memberships
             </Link>
           ) : null}
           <Link

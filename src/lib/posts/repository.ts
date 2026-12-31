@@ -49,6 +49,7 @@ export interface PostDetail extends PostListItem {
   canonicalUrl: string | null;
   ogImageMediaId: string | null;
   noIndex: boolean;
+  isPaid: boolean;
   createdAt: Date;
 }
 
@@ -217,6 +218,7 @@ export async function getSitePostById(
       canonicalUrl: posts.canonicalUrl,
       ogImageMediaId: posts.ogImageMediaId,
       noIndex: posts.noIndex,
+      isPaid: posts.isPaid,
       readingTimeMinutes: posts.readingTimeMinutes,
       scheduledAt: posts.scheduledAt,
       publishedAt: posts.publishedAt,
@@ -284,6 +286,7 @@ export async function createSitePost(
         canonicalUrl: normalizeNullableString(input.canonicalUrl),
         ogImageMediaId: input.ogImageMediaId ?? null,
         noIndex: input.noIndex ?? false,
+        isPaid: input.isPaid ?? false,
         readingTimeMinutes,
         createdAt: now,
         updatedAt: now,
@@ -431,6 +434,9 @@ export async function updateSitePost(
   }
   if (input.noIndex !== undefined) {
     patch.noIndex = input.noIndex;
+  }
+  if (input.isPaid !== undefined) {
+    patch.isPaid = input.isPaid;
   }
 
   return db.transaction(async (tx) => {

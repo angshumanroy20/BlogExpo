@@ -86,6 +86,7 @@ export const createPostSchema = z
     canonicalUrl: optionalCanonicalUrl,
     ogImageMediaId: z.uuid().nullish(),
     noIndex: z.boolean().optional(),
+    isPaid: z.boolean().optional(),
   })
   .strict();
 
@@ -108,6 +109,7 @@ export const updatePostSchema = z
     canonicalUrl: optionalCanonicalUrl,
     ogImageMediaId: z.uuid().nullish(),
     noIndex: z.boolean().optional(),
+    isPaid: z.boolean().optional(),
     expectedUpdatedAt: z.iso.datetime().optional(),
     saveRevision: z.boolean().optional(),
     revisionSummary: z.string().trim().max(160).optional(),
@@ -126,7 +128,8 @@ export const updatePostSchema = z
       data.seoDescription !== undefined ||
       data.canonicalUrl !== undefined ||
       data.ogImageMediaId !== undefined ||
-      data.noIndex !== undefined,
+      data.noIndex !== undefined ||
+      data.isPaid !== undefined,
     { message: "Provide at least one field to update" },
   );
 

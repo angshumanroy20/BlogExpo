@@ -93,6 +93,30 @@ export const serverEnvSchema = z
     VERCEL_TEAM_ID: optionalNonEmpty,
     CLOUDFLARE_API_TOKEN: optionalNonEmpty,
     CLOUDFLARE_ZONE_ID: optionalNonEmpty,
+    CRON_SECRET: z
+      .string()
+      .trim()
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .refine((value) => value === undefined || value.length >= 16, {
+        message: "CRON_SECRET must be at least 16 characters",
+      })
+      .optional(),
+    STRIPE_SECRET_KEY: z
+      .string()
+      .trim()
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .refine((value) => value === undefined || value.startsWith("sk_"), {
+        message: "STRIPE_SECRET_KEY must start with sk_",
+      })
+      .optional(),
+    STRIPE_WEBHOOK_SECRET: z
+      .string()
+      .trim()
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .refine((value) => value === undefined || value.startsWith("whsec_"), {
+        message: "STRIPE_WEBHOOK_SECRET must start with whsec_",
+      })
+      .optional(),
   })
   .superRefine((env, ctx) => {
     const hasGoogleId = Boolean(env.GOOGLE_CLIENT_ID);
@@ -156,6 +180,17 @@ export const serverEnvSchema = z
           "Both CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID must be set together",
       });
     }
+
+    if (Boolean(env.STRIPE_SECRET_KEY) !== Boolean(env.STRIPE_WEBHOOK_SECRET)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [
+          env.STRIPE_SECRET_KEY ? "STRIPE_WEBHOOK_SECRET" : "STRIPE_SECRET_KEY",
+        ],
+        message:
+          "Both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET must be set together",
+      });
+    }
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -204,4 +239,8 @@ export function isS3Configured(env: ServerEnv): boolean {
       env.S3_SECRET_ACCESS_KEY &&
       env.S3_PUBLIC_BASE_URL,
   );
+}
+
+export function isStripeConfigured(env: ServerEnv): boolean {
+  return Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { PageViewBeacon } from "@/components/public/page-view-beacon";
 import { renderThemeHome } from "@/components/public/theme-registry";
 import { getPublicSiteOrigin } from "@/lib/public/origin";
 import {
@@ -85,6 +86,7 @@ async function PublicHomeContent({
 
   return (
     <>
+      <PageViewBeacon path="/" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLdStringify(jsonLd) }}

@@ -91,6 +91,7 @@ async function EditPostContent({
       initialSeoDescription={post.seoDescription ?? ""}
       initialCanonicalUrl={post.canonicalUrl ?? ""}
       initialNoIndex={post.noIndex}
+      initialIsPaid={post.isPaid}
       initialTags={tags.map((tag) => tag.name)}
       initialStatus={post.status}
       initialScheduledAt={post.scheduledAt?.toISOString()}

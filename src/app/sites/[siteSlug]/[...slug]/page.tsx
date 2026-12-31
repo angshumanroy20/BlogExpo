@@ -4,7 +4,12 @@ import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { PostContentRenderer } from "@/components/posts/post-content-renderer";
 import { CommentSection } from "@/components/public/comment-section";
-import { isSafeImageSrc } from "@/lib/posts/content";
+import { PageViewBeacon } from "@/components/public/page-view-beacon";
+import { getDb } from "@/db";
+import { getEnv } from "@/env";
+import { getServerSession } from "@/lib/auth";
+import { hasActiveSiteMembership } from "@/lib/memberships/repository";
+import { isSafeImageSrc, type TiptapDoc } from "@/lib/posts/content";
 import { getPublicSiteOrigin } from "@/lib/public/origin";
 import {
   getCachedApprovedComments,
@@ -34,6 +39,14 @@ function formatDate(iso: string): string {
     month: "long",
     day: "numeric",
   });
+}
+
+function buildPaywallPreviewDoc(doc: TiptapDoc): TiptapDoc {
+  const firstBlock = doc.content?.find((node) => node.type === "paragraph");
+  return {
+    type: "doc",
+    content: firstBlock ? [firstBlock] : [],
+  };
 }
 
 function normalizePath(segments: string[]): string {
@@ -162,11 +175,25 @@ async function PublicSlugContent({ params }: PublicSlugPageProps) {
     const singleSlug = slug[0];
     const post = await getCachedPublicPost(site.id, singleSlug);
     if (post) {
+      let paywalled = false;
+      if (post.isPaid) {
+        const session = await getServerSession();
+        const entitled = await hasActiveSiteMembership(
+          getDb(),
+          site.id,
+          session?.user.id,
+        );
+        paywalled = !entitled;
+      }
       const approvedComments = await getCachedApprovedComments(
         site.id,
         post.id,
         post.slug,
       );
+      const renderedDoc = paywalled
+        ? buildPaywallPreviewDoc(post.contentJson)
+        : post.contentJson;
+      const appSignInUrl = `${getEnv().APP_URL.replace(/\/+$/, "")}/sign-in`;
       const dateLabel = formatDate(post.publishedAt);
       const safeCover =
         post.coverImageUrl && isSafeImageSrc(post.coverImageUrl)
@@ -194,6 +221,7 @@ async function PublicSlugContent({ params }: PublicSlugPageProps) {
 
       return (
         <>
+          <PageViewBeacon path={`/${post.slug}`} postSlug={post.slug} />
           <article className="mx-auto max-w-2xl space-y-8">
           <script
             type="application/ld+json"
@@ -267,7 +295,36 @@ async function PublicSlugContent({ params }: PublicSlugPageProps) {
             </figure>
           ) : null}
 
-          <PostContentRenderer doc={post.contentJson} />
+          <PostContentRenderer doc={renderedDoc} />
+
+          {paywalled ? (
+            <aside
+              aria-label="Members-only content"
+              className="space-y-4 rounded-xl border border-border bg-card p-6 text-center"
+            >
+              <h2 className="text-xl font-semibold tracking-tight">
+                This post is for paid members
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Subscribe to {site.name} to read the full issue and unlock
+                members-only archives.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Link
+                  href="/membership"
+                  className="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
+                >
+                  View membership
+                </Link>
+                <a
+                  href={appSignInUrl}
+                  className="rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-muted"
+                >
+                  Sign in
+                </a>
+              </div>
+            </aside>
+          ) : null}
 
           {post.tags.length > 0 ? (
             <footer className="flex flex-wrap items-center gap-2 border-t border-border pt-6">
@@ -300,14 +357,17 @@ async function PublicSlugContent({ params }: PublicSlugPageProps) {
     const staticPage = await getCachedPublicPage(site.id, singleSlug);
     if (staticPage) {
       return (
-        <article className="mx-auto max-w-2xl space-y-6">
-          <header className="border-b border-border pb-4">
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-              {staticPage.title}
-            </h1>
-          </header>
-          <PostContentRenderer doc={staticPage.contentJson} />
-        </article>
+        <>
+          <PageViewBeacon path={`/${staticPage.slug}`} />
+          <article className="mx-auto max-w-2xl space-y-6">
+            <header className="border-b border-border pb-4">
+              <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+                {staticPage.title}
+              </h1>
+            </header>
+            <PostContentRenderer doc={staticPage.contentJson} />
+          </article>
+        </>
       );
     }
   }
