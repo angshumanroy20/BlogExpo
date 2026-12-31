@@ -39,8 +39,8 @@ test.describe("editor full lifecycle (requires PostgreSQL)", () => {
 
       // 2. Create site
       currentStep = "create-site";
-      await page.getByLabel(/site name/i).fill("E2E Blog");
-      await page.getByLabel(/subdomain slug/i).fill(siteSlug);
+      await page.getByRole("textbox", { name: /site name/i }).fill("E2E Blog");
+      await page.getByRole("textbox", { name: /subdomain slug/i }).fill(siteSlug);
       await page.getByRole("button", { name: /create site/i }).click();
       await expect(page).toHaveURL(/\/dashboard\/sites\/[0-9a-f-]+$/);
 
@@ -48,48 +48,73 @@ test.describe("editor full lifecycle (requires PostgreSQL)", () => {
       currentStep = "create-draft";
       await page.getByRole("link", { name: /new post/i }).click();
       await expect(page).toHaveURL(/\/posts\/new$/);
-      await page.getByLabel(/post title/i).fill("First E2E Post");
-      const editor = page.getByLabel(/post body editor/i);
+      const titleInput = page.getByRole("textbox", { name: /post title/i });
+      await titleInput.fill("First E2E Post");
+      const editor = page
+        .getByLabel(/post body editor/i)
+        .filter({ visible: true });
       await editor.click();
       await page.keyboard.type("Initial paragraph written in Tiptap.");
       await page.getByRole("button", { name: /create draft/i }).click();
       await expect(page).toHaveURL(/\/posts\/[0-9a-f-]+$/);
 
       // 4. Edit and verify autosave status + reload persistence
+      // Wait for the new edit-mode route (Next.js cacheComponents keeps /posts/new hidden in <Activity>).
       currentStep = "autosave";
-      await page.getByLabel(/post title/i).fill("Updated E2E Post");
+      await expect(
+        page.getByRole("button", { name: /^save$/i }),
+      ).toBeVisible();
+      await titleInput.fill("Updated E2E Post");
       await editor.click();
       await page.keyboard.type(" Autosaved follow-up text.");
-      await expect(page.getByTestId("save-status")).toContainText(/saved/i, {
+      await expect(
+        page.getByTestId("save-status").filter({ visible: true }),
+      ).toContainText(/saved/i, {
         timeout: 10_000,
       });
       await page.reload();
-      await expect(page.getByLabel(/post title/i)).toHaveValue("Updated E2E Post");
+      await expect(titleInput).toHaveValue("Updated E2E Post");
 
       // 5. Save settings (tags & SEO) and publish
       currentStep = "settings-tags-publish";
       await page.getByRole("button", { name: /^settings$/i }).click();
-      await page.getByLabel(/tags/i).fill("nextjs, playwright");
+      await page
+        .getByRole("textbox", { name: /tags/i })
+        .fill("nextjs, playwright");
       await page.getByRole("button", { name: /^apply$/i }).click();
-      await expect(page.getByText("nextjs")).toBeVisible();
+      await expect(
+        page.getByText("nextjs").filter({ visible: true }),
+      ).toBeVisible();
       await page.getByRole("button", { name: /^publish$/i }).click();
-      await expect(page.getByText("published", { exact: true })).toBeVisible();
+      await expect(
+        page.getByText("published", { exact: true }).filter({ visible: true }),
+      ).toBeVisible();
 
       // 6. Open revision history and restore v1 ("First E2E Post")
       currentStep = "restore-v1";
       await page
-        .getByLabel("Post settings and revision history")
+        .getByRole("complementary", {
+          name: "Post settings and revision history",
+        })
         .getByRole("button", { name: /^history$/i })
         .click();
       await expect(
         page.getByRole("button", { name: /restore v1/i }),
       ).toBeVisible();
       await page.getByRole("button", { name: /restore v1/i }).click();
-      await expect(page.getByLabel(/post title/i)).toHaveValue("First E2E Post");
+      await expect(titleInput).toHaveValue("First E2E Post");
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      const visibleBody = (
+        await page
+          .locator("body")
+          .innerText()
+          .catch(() => "")
+      )
+        .replace(/\s+/g, " ")
+        .slice(0, 240);
       throw new Error(
-        `Editor E2E failed at step="${currentStep}" url="${page.url()}" badResponses=[${badResponses.join("; ")}] consoleErrors=[${consoleErrors.join("; ")}]: ${detail}`,
+        `Editor E2E failed at step="${currentStep}" url="${page.url()}" badResponses=[${badResponses.join("; ")}] consoleErrors=[${consoleErrors.join("; ")}] visibleBody="${visibleBody}": ${detail}`,
       );
     }
   });

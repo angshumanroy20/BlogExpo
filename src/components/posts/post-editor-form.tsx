@@ -7,6 +7,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -104,6 +105,17 @@ export function PostEditorForm({
   canDelete = false,
 }: PostEditorFormProps) {
   const router = useRouter();
+  const idPrefix = useId();
+  const titleId = `${idPrefix}-title`;
+  const slugId = `${idPrefix}-slug`;
+  const excerptId = `${idPrefix}-excerpt`;
+  const coverUrlId = `${idPrefix}-cover-url`;
+  const coverAltId = `${idPrefix}-cover-alt`;
+  const tagsId = `${idPrefix}-tags`;
+  const seoTitleId = `${idPrefix}-seo-title`;
+  const seoDescriptionId = `${idPrefix}-seo-description`;
+  const canonicalUrlId = `${idPrefix}-canonical-url`;
+  const scheduleAtId = `${idPrefix}-schedule-at`;
   const [title, setTitle] = useState(initialTitle);
   const [slug, setSlug] = useState(initialSlug);
   const [slugTouched, setSlugTouched] = useState(Boolean(initialSlug));
@@ -447,7 +459,6 @@ export function PostEditorForm({
         });
       }
       router.push(`/dashboard/sites/${siteId}/posts/${body.post.id}`);
-      router.refresh();
     } catch {
       setError("Unable to create draft right now.");
     } finally {
@@ -727,7 +738,7 @@ export function PostEditorForm({
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
         <div className="mx-auto w-full max-w-3xl flex-1 space-y-4">
           <Input
-            id="post-title"
+            id={titleId}
             aria-label="Post title"
             value={title}
             disabled={!canEdit}
@@ -807,9 +818,9 @@ export function PostEditorForm({
               {panelTab === "settings" ? (
                 <div className="space-y-4">
                   <div className="space-y-1.5">
-                    <Label htmlFor="post-slug">URL slug</Label>
+                    <Label htmlFor={slugId}>URL slug</Label>
                     <Input
-                      id="post-slug"
+                      id={slugId}
                       value={slug}
                       disabled={!canEdit}
                       placeholder="my-first-post"
@@ -822,9 +833,9 @@ export function PostEditorForm({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="post-excerpt">Excerpt</Label>
+                    <Label htmlFor={excerptId}>Excerpt</Label>
                     <Input
-                      id="post-excerpt"
+                      id={excerptId}
                       value={excerpt}
                       disabled={!canEdit}
                       placeholder="Short summary for listings and social cards"
@@ -836,9 +847,9 @@ export function PostEditorForm({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="post-cover-url">Cover image URL</Label>
+                    <Label htmlFor={coverUrlId}>Cover image URL</Label>
                     <Input
-                      id="post-cover-url"
+                      id={coverUrlId}
                       value={coverImageUrl}
                       disabled={!canEdit}
                       placeholder="https://..."
@@ -850,9 +861,9 @@ export function PostEditorForm({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="post-cover-alt">Cover image alt text</Label>
+                    <Label htmlFor={coverAltId}>Cover image alt text</Label>
                     <Input
-                      id="post-cover-alt"
+                      id={coverAltId}
                       value={coverImageAlt}
                       disabled={!canEdit}
                       placeholder="Describe the image"
@@ -864,10 +875,10 @@ export function PostEditorForm({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="post-tags">Tags (comma-separated)</Label>
+                    <Label htmlFor={tagsId}>Tags (comma-separated)</Label>
                     <div className="flex gap-1.5">
                       <Input
-                        id="post-tags"
+                        id={tagsId}
                         value={tagsInput}
                         disabled={!canEdit}
                         placeholder="nextjs, postgres, speed"
@@ -896,9 +907,9 @@ export function PostEditorForm({
                   </div>
 
                   <div className="space-y-1.5 border-t border-border pt-4">
-                    <Label htmlFor="post-seo-title">SEO title</Label>
+                    <Label htmlFor={seoTitleId}>SEO title</Label>
                     <Input
-                      id="post-seo-title"
+                      id={seoTitleId}
                       value={seoTitle}
                       disabled={!canEdit}
                       placeholder="Defaults to post title"
@@ -910,9 +921,9 @@ export function PostEditorForm({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="post-seo-description">SEO description</Label>
+                    <Label htmlFor={seoDescriptionId}>SEO description</Label>
                     <Input
-                      id="post-seo-description"
+                      id={seoDescriptionId}
                       value={seoDescription}
                       disabled={!canEdit}
                       placeholder="Defaults to excerpt"
@@ -924,9 +935,9 @@ export function PostEditorForm({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="post-canonical-url">Canonical URL</Label>
+                    <Label htmlFor={canonicalUrlId}>Canonical URL</Label>
                     <Input
-                      id="post-canonical-url"
+                      id={canonicalUrlId}
                       value={canonicalUrl}
                       disabled={!canEdit}
                       placeholder="https://..."
@@ -952,11 +963,11 @@ export function PostEditorForm({
 
                   {mode === "edit" && canPublish ? (
                     <div className="space-y-2 border-t border-border pt-4">
-                      <Label htmlFor="post-schedule-at">
+                      <Label htmlFor={scheduleAtId}>
                         Schedule publishing
                       </Label>
                       <Input
-                        id="post-schedule-at"
+                        id={scheduleAtId}
                         type="datetime-local"
                         value={scheduledLocal}
                         onChange={(event) =>
