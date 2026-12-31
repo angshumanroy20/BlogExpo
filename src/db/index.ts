@@ -15,9 +15,13 @@ declare global {
 export function getDb(): AppDatabase {
   if (!globalThis.__blogexpoDb) {
     const { DATABASE_URL } = getEnv();
+    const usesTransactionPooler =
+      DATABASE_URL.includes(":6543") ||
+      DATABASE_URL.includes("pooler.supabase.com");
     const client = postgres(DATABASE_URL, {
       max: 5,
-      connect_timeout: 3,
+      prepare: !usesTransactionPooler,
+      connect_timeout: 10,
       idle_timeout: 20,
     });
     globalThis.__blogexpoSqlClient = client;
