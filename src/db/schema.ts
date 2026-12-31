@@ -216,7 +216,9 @@ export const siteInvitations = pgTable(
  * Database-backed rate limit table for Better Auth endpoints.
  */
 export const rateLimit = pgTable("rate_limit", {
-  id: text("id").primaryKey(),
+  id: text("id")
+    .default(sql`gen_random_uuid()::text`)
+    .primaryKey(),
   key: text("key").notNull().unique(),
   count: bigint("count", { mode: "number" }).notNull(),
   lastRequest: bigint("last_request", { mode: "number" }).notNull(),

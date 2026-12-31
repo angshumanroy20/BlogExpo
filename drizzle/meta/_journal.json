@@ -36,6 +36,13 @@
       "when": 1798656647416,
       "tag": "0004_cooing_hammerhead",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798686186063,
+      "tag": "0005_glorious_red_wolf",
+      "breakpoints": true
     }
   ]
 }

@@ -90,7 +90,7 @@ function createAuth() {
       database: {
         generateId: "uuid",
       },
-      useSecureCookies: env.NODE_ENV === "production",
+      useSecureCookies: baseURL.startsWith("https://"),
     },
     plugins: [
       twoFactor({

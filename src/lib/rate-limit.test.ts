@@ -1,5 +1,15 @@
+import { getTableColumns } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { rateLimit } from "@/db/schema";
 import { MemoryRateLimiter } from "./rate-limit";
+
+describe("rateLimit schema", () => {
+  it("defines a database default for id so Better Auth inserts succeed on PostgreSQL", () => {
+    const columns = getTableColumns(rateLimit);
+    expect(columns.id.hasDefault).toBe(true);
+    expect(columns.id.default).toBeDefined();
+  });
+});
 
 describe("MemoryRateLimiter", () => {
   it("allows requests up to the limit and blocks excess requests with Retry-After", () => {
