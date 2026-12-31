@@ -46,7 +46,7 @@ test.describe("public multi-tenant site (requires seeded PostgreSQL)", () => {
       page.locator('link[rel="canonical"]'),
     ).toHaveAttribute("href", `${ACME_ORIGIN}/faster-blog-without-plugins`);
     const jsonLd = await page
-      .locator('script[type="application/ld+json"]')
+      .locator('article script[type="application/ld+json"]')
       .textContent();
     expect(jsonLd).toContain('"@type":"BlogPosting"');
 
