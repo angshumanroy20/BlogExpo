@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   isEmailVerificationRequired,
   isGoogleAuthConfigured,
+  isRazorpayConfigured,
   isS3Configured,
-  isStripeConfigured,
   parseEnv,
 } from "./env";
 
@@ -153,23 +153,24 @@ describe("parseEnv", () => {
     expect(configured.S3_FORCE_PATH_STYLE).toBe(true);
   });
 
-  it("validates paired Stripe keys and CRON_SECRET", () => {
+  it("validates paired Razorpay keys and CRON_SECRET", () => {
     expect(() =>
       parseEnv({
         DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
         BETTER_AUTH_SECRET: VALID_SECRET,
-        STRIPE_SECRET_KEY: "sk_test_placeholder",
+        RAZORPAY_KEY_ID: "rzp_test_placeholder",
       }),
-    ).toThrow(/STRIPE_WEBHOOK_SECRET/);
+    ).toThrow(/RAZORPAY_KEY_SECRET/);
 
     expect(() =>
       parseEnv({
         DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
         BETTER_AUTH_SECRET: VALID_SECRET,
-        STRIPE_SECRET_KEY: "pk_wrong_prefix",
-        STRIPE_WEBHOOK_SECRET: "whsec_placeholder",
+        RAZORPAY_KEY_ID: "wrong_prefix",
+        RAZORPAY_KEY_SECRET: "secret_placeholder",
+        RAZORPAY_WEBHOOK_SECRET: "wh_placeholder",
       }),
-    ).toThrow(/STRIPE_SECRET_KEY/);
+    ).toThrow(/RAZORPAY_KEY_ID/);
 
     expect(() =>
       parseEnv({
@@ -182,10 +183,11 @@ describe("parseEnv", () => {
     const configured = parseEnv({
       DATABASE_URL: "postgresql://user:pass@localhost:5432/blogexpo",
       BETTER_AUTH_SECRET: VALID_SECRET,
-      STRIPE_SECRET_KEY: "sk_test_placeholder",
-      STRIPE_WEBHOOK_SECRET: "whsec_placeholder",
+      RAZORPAY_KEY_ID: "rzp_test_placeholder",
+      RAZORPAY_KEY_SECRET: "secret_placeholder",
+      RAZORPAY_WEBHOOK_SECRET: "wh_placeholder",
       CRON_SECRET: "x".repeat(24),
     });
-    expect(isStripeConfigured(configured)).toBe(true);
+    expect(isRazorpayConfigured(configured)).toBe(true);
   });
 });

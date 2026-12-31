@@ -924,6 +924,7 @@ export const membershipPlans = pgTable(
     interval: text("interval").notNull().default("month"),
     stripeProductId: text("stripe_product_id"),
     stripePriceId: text("stripe_price_id"),
+    razorpayPlanId: text("razorpay_plan_id"),
     isActive: boolean("is_active").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
@@ -964,6 +965,8 @@ export const memberships = pgTable(
     planId: uuid("plan_id"),
     stripeCustomerId: text("stripe_customer_id"),
     stripeSubscriptionId: text("stripe_subscription_id"),
+    razorpayCustomerId: text("razorpay_customer_id"),
+    razorpaySubscriptionId: text("razorpay_subscription_id"),
     status: text("status").notNull().default("incomplete"),
     currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
     cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
@@ -980,6 +983,9 @@ export const memberships = pgTable(
     uniqueIndex("memberships_stripe_subscription_uidx")
       .on(table.stripeSubscriptionId)
       .where(sql`${table.stripeSubscriptionId} IS NOT NULL`),
+    uniqueIndex("memberships_razorpay_subscription_uidx")
+      .on(table.razorpaySubscriptionId)
+      .where(sql`${table.razorpaySubscriptionId} IS NOT NULL`),
     index("memberships_site_status_idx").on(table.siteId, table.status),
     foreignKey({
       columns: [table.siteId, table.planId],
@@ -994,7 +1000,30 @@ export const memberships = pgTable(
 );
 
 /**
- * Stripe webhook event idempotency ledger.
+ * Provider-agnostic payment webhook event idempotency ledger (Razorpay, etc.).
+ */
+export const paymentWebhookEvents = pgTable(
+  "payment_webhook_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    provider: text("provider").notNull(),
+    eventId: text("event_id").notNull(),
+    eventType: text("event_type").notNull(),
+    siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
+    processedAt: timestamp("processed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("payment_webhook_events_provider_event_uidx").on(
+      table.provider,
+      table.eventId,
+    ),
+  ],
+);
+
+/**
+ * Stripe webhook event idempotency ledger (legacy).
  */
 export const stripeWebhookEvents = pgTable("stripe_webhook_events", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -1056,6 +1085,7 @@ export type NewsletterCampaign = typeof newsletterCampaigns.$inferSelect;
 export type NewsletterDelivery = typeof newsletterDeliveries.$inferSelect;
 export type MembershipPlan = typeof membershipPlans.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
+export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type StripeWebhookEvent = typeof stripeWebhookEvents.$inferSelect;
 export type PageViewDaily = typeof pageViewsDaily.$inferSelect;
 export type SiteMember = typeof siteMembers.$inferSelect;

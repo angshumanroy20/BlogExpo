@@ -1,20 +1,26 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { getEnv, isStripeConfigured } from "@/env";
+import { getEnv, isRazorpayConfigured } from "@/env";
 import { getServerSession } from "@/lib/auth";
 import { handleApiError } from "@/lib/http";
-import { getReaderStripeCustomerId } from "@/lib/memberships/repository";
-import { createStripePortalSession } from "@/lib/memberships/stripe";
-import { buildPublicSiteOrigin } from "@/lib/public/hosts";
+import { cancelRazorpaySubscription } from "@/lib/memberships/razorpay";
+import {
+  getReaderRazorpaySubscriptionId,
+  markMembershipCancelAtPeriodEnd,
+} from "@/lib/memberships/repository";
 import { getCachedPublicSite } from "@/lib/public/queries";
 import { resolvePublicSiteSlugFromRequest } from "@/lib/public/resolve-request-site";
 
 export async function POST(request: Request): Promise<NextResponse> {
   try {
     const env = getEnv();
-    if (!isStripeConfigured(env) || !env.STRIPE_SECRET_KEY) {
+    if (
+      !isRazorpayConfigured(env) ||
+      !env.RAZORPAY_KEY_ID ||
+      !env.RAZORPAY_KEY_SECRET
+    ) {
       return NextResponse.json(
-        { error: "Billing portal is not configured" },
+        { error: "Billing cancellation is not configured" },
         { status: 503 },
       );
     }
@@ -37,26 +43,28 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: "Site not found" }, { status: 404 });
     }
 
-    const customerId = await getReaderStripeCustomerId(
-      getDb(),
+    const db = getDb();
+    const subscriptionId = await getReaderRazorpaySubscriptionId(
+      db,
       site.id,
       session.user.id,
     );
-    if (!customerId) {
+    if (!subscriptionId) {
       return NextResponse.json(
-        { error: "No billing account found for this site" },
+        { error: "No active Razorpay subscription found for this site" },
         { status: 404 },
       );
     }
 
-    const origin = buildPublicSiteOrigin(site.slug, env.ROOT_DOMAIN, env.APP_URL);
-    const portal = await createStripePortalSession({
-      secretKey: env.STRIPE_SECRET_KEY,
-      customerId,
-      returnUrl: `${origin}/membership`,
+    await cancelRazorpaySubscription({
+      keyId: env.RAZORPAY_KEY_ID,
+      keySecret: env.RAZORPAY_KEY_SECRET,
+      subscriptionId,
+      cancelAtCycleEnd: true,
     });
+    await markMembershipCancelAtPeriodEnd(db, site.id, session.user.id);
 
-    return NextResponse.json({ url: portal.url }, { status: 200 });
+    return NextResponse.json({ cancelAtPeriodEnd: true }, { status: 200 });
   } catch (error) {
     return handleApiError(error);
   }

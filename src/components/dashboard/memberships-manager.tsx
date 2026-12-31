@@ -10,13 +10,15 @@ import { formatMembershipPrice } from "@/lib/memberships/validation";
 
 interface MembershipsManagerProps {
   siteId: string;
-  stripeConfigured: boolean;
+  razorpayConfigured: boolean;
   initialData: MembershipDashboardData;
 }
 
+type SupportedCurrency = "inr" | "usd" | "eur" | "gbp" | "sgd" | "aed";
+
 export function MembershipsManager({
   siteId,
-  stripeConfigured,
+  razorpayConfigured,
   initialData,
 }: MembershipsManagerProps) {
   const idPrefix = useId();
@@ -25,16 +27,16 @@ export function MembershipsManager({
     initialData.plan?.description ?? "Unlock members-only essays and archives.",
   );
   const [priceCents, setPriceCents] = useState(
-    String(initialData.plan?.priceCents ?? 700),
+    String(initialData.plan?.priceCents ?? 29900),
   );
-  const [currency, setCurrency] = useState<"usd" | "eur" | "gbp" | "inr">(
-    (initialData.plan?.currency as "usd" | "eur" | "gbp" | "inr") ?? "usd",
+  const [currency, setCurrency] = useState<SupportedCurrency>(
+    (initialData.plan?.currency as SupportedCurrency) ?? "inr",
   );
   const [interval, setInterval] = useState<"month" | "year">(
     initialData.plan?.interval ?? "month",
   );
-  const [stripePriceId, setStripePriceId] = useState(
-    initialData.plan?.stripePriceId ?? "",
+  const [razorpayPlanId, setRazorpayPlanId] = useState(
+    initialData.plan?.razorpayPlanId ?? "",
   );
   const [isActive, setIsActive] = useState(initialData.plan?.isActive ?? false);
   const [saving, setSaving] = useState(false);
@@ -60,7 +62,7 @@ export function MembershipsManager({
             priceCents: Number.parseInt(priceCents, 10),
             currency,
             interval,
-            stripePriceId: stripePriceId.trim() || null,
+            razorpayPlanId: razorpayPlanId.trim() || null,
             isActive,
           }),
         },
@@ -90,12 +92,13 @@ export function MembershipsManager({
 
   return (
     <div className="space-y-8">
-      {!stripeConfigured ? (
+      {!razorpayConfigured ? (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
-          Configure <code>STRIPE_SECRET_KEY</code> and{" "}
-          <code>STRIPE_WEBHOOK_SECRET</code> in your server environment to
-          enable live Stripe checkout and verified webhooks at{" "}
-          <code>/api/webhooks/stripe</code>.
+          Configure <code>RAZORPAY_KEY_ID</code>,{" "}
+          <code>RAZORPAY_KEY_SECRET</code>, and{" "}
+          <code>RAZORPAY_WEBHOOK_SECRET</code> in your server environment to
+          enable live Razorpay subscriptions (India UPI AutoPay + international
+          cards). Webhook URL: <code>/api/webhooks/razorpay</code>.
         </div>
       ) : null}
 
@@ -107,7 +110,7 @@ export function MembershipsManager({
           </p>
         </div>
         <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-xs text-muted-foreground">Past due</p>
+          <p className="text-xs text-muted-foreground">Past due / halted</p>
           <p className="mt-1 text-2xl font-semibold">
             {initialData.counts.pastDue}
           </p>
@@ -138,13 +141,19 @@ export function MembershipsManager({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor={`${idPrefix}-price`}>
-              Price (minor units, e.g. 700 = {formatMembershipPrice(Number.parseInt(priceCents || "0", 10) || 0, currency, interval)})
+              Price in minor units ({" "}
+              {formatMembershipPrice(
+                Number.parseInt(priceCents || "0", 10) || 0,
+                currency,
+                interval,
+              )}
+              )
             </Label>
             <Input
               id={`${idPrefix}-price`}
               type="number"
               min={100}
-              max={500000}
+              max={10000000}
               required
               value={priceCents}
               onChange={(event) => setPriceCents(event.target.value)}
@@ -169,16 +178,16 @@ export function MembershipsManager({
               id={`${idPrefix}-currency`}
               value={currency}
               onChange={(event) =>
-                setCurrency(
-                  event.target.value as "usd" | "eur" | "gbp" | "inr",
-                )
+                setCurrency(event.target.value as SupportedCurrency)
               }
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm uppercase"
             >
-              <option value="usd">USD</option>
-              <option value="eur">EUR</option>
-              <option value="gbp">GBP</option>
-              <option value="inr">INR</option>
+              <option value="inr">INR (India UPI + Cards)</option>
+              <option value="usd">USD (International Cards)</option>
+              <option value="eur">EUR (International Cards)</option>
+              <option value="gbp">GBP (International Cards)</option>
+              <option value="sgd">SGD (International Cards)</option>
+              <option value="aed">AED (International Cards)</option>
             </select>
           </div>
           <div className="space-y-1.5">
@@ -196,14 +205,14 @@ export function MembershipsManager({
             </select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor={`${idPrefix}-stripe-price`}>
-              Stripe Price ID (optional)
+            <Label htmlFor={`${idPrefix}-rzp-plan`}>
+              Razorpay Plan ID (optional)
             </Label>
             <Input
-              id={`${idPrefix}-stripe-price`}
-              placeholder="price_..."
-              value={stripePriceId}
-              onChange={(event) => setStripePriceId(event.target.value)}
+              id={`${idPrefix}-rzp-plan`}
+              placeholder="Auto-created if blank (plan_...)"
+              value={razorpayPlanId}
+              onChange={(event) => setRazorpayPlanId(event.target.value)}
             />
           </div>
         </div>

@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { getEnv, isStripeConfigured } from "@/env";
+import { getEnv, isRazorpayConfigured } from "@/env";
 import { getServerSession } from "@/lib/auth";
 import { handleApiError } from "@/lib/http";
 import {
-  getReaderStripeCustomerId,
+  createRazorpayPlan,
+  createRazorpaySubscription,
+} from "@/lib/memberships/razorpay";
+import {
   getSiteMembershipPlanForPublic,
+  recordPendingRazorpayMembership,
+  savePlanRazorpayId,
 } from "@/lib/memberships/repository";
-import { createStripeCheckoutSession } from "@/lib/memberships/stripe";
-import { buildPublicSiteOrigin } from "@/lib/public/hosts";
 import { getCachedPublicSite } from "@/lib/public/queries";
 import { resolvePublicSiteSlugFromRequest } from "@/lib/public/resolve-request-site";
 import { authActionRateLimiter, getRequestClientKey } from "@/lib/rate-limit";
@@ -16,7 +19,11 @@ import { authActionRateLimiter, getRequestClientKey } from "@/lib/rate-limit";
 export async function POST(request: Request): Promise<NextResponse> {
   try {
     const env = getEnv();
-    if (!isStripeConfigured(env) || !env.STRIPE_SECRET_KEY) {
+    if (
+      !isRazorpayConfigured(env) ||
+      !env.RAZORPAY_KEY_ID ||
+      !env.RAZORPAY_KEY_SECRET
+    ) {
       return NextResponse.json(
         { error: "Paid memberships are not configured on this server" },
         { status: 503 },
@@ -66,30 +73,40 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
-    const existingCustomerId = await getReaderStripeCustomerId(
-      db,
-      site.id,
-      session.user.id,
-    );
-    const origin = buildPublicSiteOrigin(site.slug, env.ROOT_DOMAIN, env.APP_URL);
+    let razorpayPlanId = plan.razorpayPlanId;
+    if (!razorpayPlanId) {
+      const createdPlan = await createRazorpayPlan({
+        keyId: env.RAZORPAY_KEY_ID,
+        keySecret: env.RAZORPAY_KEY_SECRET,
+        name: `${site.name} — ${plan.name}`,
+        description: plan.description,
+        priceCents: plan.priceCents,
+        currency: plan.currency,
+        interval: plan.interval,
+      });
+      razorpayPlanId = createdPlan.id;
+      await savePlanRazorpayId(db, site.id, plan.id, razorpayPlanId);
+    }
 
-    const checkout = await createStripeCheckoutSession({
-      secretKey: env.STRIPE_SECRET_KEY,
+    const subscription = await createRazorpaySubscription({
+      keyId: env.RAZORPAY_KEY_ID,
+      keySecret: env.RAZORPAY_KEY_SECRET,
+      razorpayPlanId,
       siteId: site.id,
       userId: session.user.id,
-      userEmail: session.user.email,
-      planId: plan.id,
-      planName: `${site.name} — ${plan.name}`,
-      priceCents: plan.priceCents,
-      currency: plan.currency,
+      planDbId: plan.id,
       interval: plan.interval,
-      stripePriceId: plan.stripePriceId,
-      customerId: existingCustomerId,
-      successUrl: `${origin}/membership?status=success`,
-      cancelUrl: `${origin}/membership?status=canceled`,
+      userEmail: session.user.email,
     });
 
-    return NextResponse.json({ url: checkout.url }, { status: 201 });
+    await recordPendingRazorpayMembership(db, {
+      siteId: site.id,
+      userId: session.user.id,
+      planId: plan.id,
+      razorpaySubscriptionId: subscription.id,
+    });
+
+    return NextResponse.json({ url: subscription.shortUrl }, { status: 201 });
   } catch (error) {
     return handleApiError(error);
   }

@@ -10,7 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { getDb } from "@/db";
-import { getEnv, isStripeConfigured } from "@/env";
+import { getEnv, isRazorpayConfigured } from "@/env";
 import { getServerSession } from "@/lib/auth";
 import { AuthorizationError, hasSitePermission } from "@/lib/authz";
 import { getSiteMembershipsDashboard } from "@/lib/memberships/repository";
@@ -93,14 +93,14 @@ async function MembershipsPageContent({
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight">Memberships</h1>
         <p className="text-sm text-muted-foreground">
-          Configure Stripe paid tiers and review active members synced via
-          verified webhooks.
+          Configure Razorpay paid tiers (India UPI AutoPay + international
+          cards) and review active members synced via verified webhooks.
         </p>
       </header>
 
       <MembershipsManager
         siteId={site.id}
-        stripeConfigured={isStripeConfigured(getEnv())}
+        razorpayConfigured={isRazorpayConfigured(getEnv())}
         initialData={data}
       />
     </div>

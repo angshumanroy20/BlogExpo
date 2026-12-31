@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { MembershipActions } from "@/components/public/membership-actions";
 import { getDb } from "@/db";
-import { getEnv, isStripeConfigured } from "@/env";
+import { getEnv, isRazorpayConfigured } from "@/env";
 import { getServerSession } from "@/lib/auth";
 import {
   getReaderSiteMembership,
@@ -40,7 +40,7 @@ async function MembershipContent({
 
   const sp = await searchParams;
   const env = getEnv();
-  const stripeReady = isStripeConfigured(env);
+  const razorpayReady = isRazorpayConfigured(env);
   const db = getDb();
   const [plan, session] = await Promise.all([
     getSiteMembershipPlanForPublic(db, site.id),
@@ -59,7 +59,9 @@ async function MembershipContent({
           {site.name} Membership
         </h1>
         <p className="text-sm opacity-75">
-          Support independent writing and unlock members-only issues.
+          Support independent writing and unlock members-only issues. Pay with
+          UPI AutoPay, domestic cards (India), or international cards via
+          Razorpay.
         </p>
       </header>
 
@@ -68,15 +70,8 @@ async function MembershipContent({
           role="status"
           className="rounded-lg border border-emerald-600/40 bg-emerald-500/10 p-4 text-sm text-emerald-800 dark:text-emerald-300"
         >
-          Checkout completed! Your membership activates automatically as soon as
-          Stripe confirms your payment webhook.
-        </div>
-      ) : sp.status === "canceled" ? (
-        <div
-          role="status"
-          className="rounded-lg border border-border bg-muted/60 p-4 text-sm"
-        >
-          Checkout was canceled. You were not charged.
+          Authorization complete! Your membership activates automatically once
+          Razorpay confirms your subscription webhook.
         </div>
       ) : null}
 
@@ -102,7 +97,7 @@ async function MembershipContent({
             ) : null}
           </div>
 
-          {!stripeReady ? (
+          {!razorpayReady ? (
             <p className="text-xs text-muted-foreground">
               Billing is not configured on this server yet.
             </p>
@@ -124,20 +119,18 @@ async function MembershipContent({
               <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">
                 Active membership ({membership.status})
                 {membership.currentPeriodEnd
-                  ? ` · renews ${new Date(membership.currentPeriodEnd).toLocaleDateString("en-US")}`
+                  ? ` · ${membership.cancelAtPeriodEnd ? "ends" : "renews"} ${new Date(membership.currentPeriodEnd).toLocaleDateString("en-US")}`
                   : ""}
               </p>
-              {membership.hasCustomerId ? (
-                <MembershipActions mode="portal" label="Manage billing" />
+              {membership.hasSubscriptionId && !membership.cancelAtPeriodEnd ? (
+                <MembershipActions
+                  mode="cancel"
+                  label="Cancel at end of cycle"
+                />
               ) : null}
             </div>
           ) : (
-            <div className="space-y-3">
-              <MembershipActions mode="checkout" label="Become a paid member" />
-              {membership?.hasCustomerId ? (
-                <MembershipActions mode="portal" label="Manage billing" />
-              ) : null}
-            </div>
+            <MembershipActions mode="checkout" label="Become a paid member" />
           )}
         </div>
       )}

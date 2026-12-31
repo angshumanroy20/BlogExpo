@@ -4,8 +4,8 @@ import {
   auditLogs,
   membershipPlans,
   memberships,
+  paymentWebhookEvents,
   siteMembers,
-  stripeWebhookEvents,
   user,
 } from "@/db/schema";
 import { requirePermission } from "@/lib/authz";
@@ -14,7 +14,7 @@ import { type AppDb, requireSiteContext } from "@/lib/sites/repository";
 import {
   isMembershipStatus,
   type MembershipStatus,
-  type StripeWebhookEventPayload,
+  type RazorpayWebhookEventPayload,
   type UpsertMembershipPlanInput,
 } from "./validation";
 
@@ -25,14 +25,14 @@ export interface PublicMembershipPlan {
   priceCents: number;
   currency: string;
   interval: "month" | "year";
-  stripePriceId: string | null;
+  razorpayPlanId: string | null;
 }
 
 export interface ReaderMembershipState {
   status: MembershipStatus;
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
-  hasCustomerId: boolean;
+  hasSubscriptionId: boolean;
   isEntitled: boolean;
 }
 
@@ -44,7 +44,7 @@ export interface MembershipDashboardData {
     priceCents: number;
     currency: string;
     interval: "month" | "year";
-    stripePriceId: string | null;
+    razorpayPlanId: string | null;
     isActive: boolean;
   } | null;
   counts: {
@@ -69,7 +69,7 @@ function asString(value: unknown): string | null {
     : null;
 }
 
-function asMetadataRecord(
+function asNotesRecord(
   value: unknown,
 ): Record<string, string | undefined> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -110,7 +110,7 @@ export async function getSiteMembershipPlanForPublic(
       priceCents: membershipPlans.priceCents,
       currency: membershipPlans.currency,
       interval: membershipPlans.interval,
-      stripePriceId: membershipPlans.stripePriceId,
+      razorpayPlanId: membershipPlans.razorpayPlanId,
     })
     .from(membershipPlans)
     .where(
@@ -129,6 +129,54 @@ export async function getSiteMembershipPlanForPublic(
     ...row,
     interval: row.interval === "year" ? "year" : "month",
   };
+}
+
+export async function savePlanRazorpayId(
+  db: AppDb,
+  siteId: string,
+  planDbId: string,
+  razorpayPlanId: string,
+): Promise<void> {
+  await db
+    .update(membershipPlans)
+    .set({ razorpayPlanId, updatedAt: new Date() })
+    .where(
+      and(
+        eq(membershipPlans.id, planDbId),
+        eq(membershipPlans.siteId, siteId),
+      ),
+    );
+}
+
+export async function recordPendingRazorpayMembership(
+  db: AppDb,
+  params: {
+    siteId: string;
+    userId: string;
+    planId: string;
+    razorpaySubscriptionId: string;
+  },
+): Promise<void> {
+  await db
+    .insert(memberships)
+    .values({
+      siteId: params.siteId,
+      userId: params.userId,
+      planId: params.planId,
+      razorpaySubscriptionId: params.razorpaySubscriptionId,
+      status: "incomplete",
+      cancelAtPeriodEnd: false,
+      updatedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: [memberships.siteId, memberships.userId],
+      set: {
+        planId: params.planId,
+        razorpaySubscriptionId: params.razorpaySubscriptionId,
+        cancelAtPeriodEnd: false,
+        updatedAt: new Date(),
+      },
+    });
 }
 
 /**
@@ -196,7 +244,7 @@ export async function getReaderSiteMembership(
       status: memberships.status,
       currentPeriodEnd: memberships.currentPeriodEnd,
       cancelAtPeriodEnd: memberships.cancelAtPeriodEnd,
-      stripeCustomerId: memberships.stripeCustomerId,
+      razorpaySubscriptionId: memberships.razorpaySubscriptionId,
     })
     .from(memberships)
     .where(and(eq(memberships.siteId, siteId), eq(memberships.userId, userId)))
@@ -212,23 +260,34 @@ export async function getReaderSiteMembership(
     status: row.status,
     currentPeriodEnd: row.currentPeriodEnd?.toISOString() ?? null,
     cancelAtPeriodEnd: row.cancelAtPeriodEnd,
-    hasCustomerId: Boolean(row.stripeCustomerId),
+    hasSubscriptionId: Boolean(row.razorpaySubscriptionId),
     isEntitled:
       (row.status === "active" || row.status === "trialing") && notExpired,
   };
 }
 
-export async function getReaderStripeCustomerId(
+export async function getReaderRazorpaySubscriptionId(
   db: AppDb,
   siteId: string,
   userId: string,
 ): Promise<string | null> {
   const rows = await db
-    .select({ stripeCustomerId: memberships.stripeCustomerId })
+    .select({ razorpaySubscriptionId: memberships.razorpaySubscriptionId })
     .from(memberships)
     .where(and(eq(memberships.siteId, siteId), eq(memberships.userId, userId)))
     .limit(1);
-  return rows[0]?.stripeCustomerId ?? null;
+  return rows[0]?.razorpaySubscriptionId ?? null;
+}
+
+export async function markMembershipCancelAtPeriodEnd(
+  db: AppDb,
+  siteId: string,
+  userId: string,
+): Promise<void> {
+  await db
+    .update(memberships)
+    .set({ cancelAtPeriodEnd: true, updatedAt: new Date() })
+    .where(and(eq(memberships.siteId, siteId), eq(memberships.userId, userId)));
 }
 
 export async function upsertSiteMembershipPlan(
@@ -241,6 +300,32 @@ export async function upsertSiteMembershipPlan(
   requirePermission(ctx, "site:update_settings");
 
   return db.transaction(async (tx) => {
+    const existingRows = await tx
+      .select({
+        priceCents: membershipPlans.priceCents,
+        currency: membershipPlans.currency,
+        interval: membershipPlans.interval,
+        razorpayPlanId: membershipPlans.razorpayPlanId,
+      })
+      .from(membershipPlans)
+      .where(eq(membershipPlans.siteId, ctx.siteId))
+      .limit(1);
+
+    const existing = existingRows[0];
+    const pricingChanged =
+      existing &&
+      (existing.priceCents !== input.priceCents ||
+        existing.currency !== input.currency ||
+        existing.interval !== input.interval);
+
+    // Clear stale cached Razorpay plan ID if price/currency/interval changed.
+    const nextRazorpayPlanId =
+      input.razorpayPlanId !== undefined
+        ? input.razorpayPlanId
+        : pricingChanged
+          ? null
+          : (existing?.razorpayPlanId ?? null);
+
     const [saved] = await tx
       .insert(membershipPlans)
       .values({
@@ -250,7 +335,7 @@ export async function upsertSiteMembershipPlan(
         priceCents: input.priceCents,
         currency: input.currency,
         interval: input.interval,
-        stripePriceId: input.stripePriceId ?? null,
+        razorpayPlanId: nextRazorpayPlanId,
         isActive: input.isActive,
         updatedAt: new Date(),
       })
@@ -262,7 +347,7 @@ export async function upsertSiteMembershipPlan(
           priceCents: input.priceCents,
           currency: input.currency,
           interval: input.interval,
-          stripePriceId: input.stripePriceId ?? null,
+          razorpayPlanId: nextRazorpayPlanId,
           isActive: input.isActive,
           updatedAt: new Date(),
         },
@@ -276,6 +361,7 @@ export async function upsertSiteMembershipPlan(
       targetType: "membership_plan",
       targetId: saved?.id ?? null,
       metadata: {
+        provider: "razorpay",
         priceCents: input.priceCents,
         currency: input.currency,
         interval: input.interval,
@@ -307,7 +393,7 @@ export async function getSiteMembershipsDashboard(
         priceCents: membershipPlans.priceCents,
         currency: membershipPlans.currency,
         interval: membershipPlans.interval,
-        stripePriceId: membershipPlans.stripePriceId,
+        razorpayPlanId: membershipPlans.razorpayPlanId,
         isActive: membershipPlans.isActive,
       })
       .from(membershipPlans)
@@ -361,162 +447,133 @@ export async function getSiteMembershipsDashboard(
   };
 }
 
+function mapRazorpayEventToStatus(eventName: string): MembershipStatus | null {
+  switch (eventName) {
+    case "subscription.activated":
+    case "subscription.charged":
+    case "subscription.resumed":
+      return "active";
+    case "subscription.pending":
+    case "subscription.halted":
+      return "past_due";
+    case "subscription.cancelled":
+    case "subscription.completed":
+      return "canceled";
+    case "subscription.authenticated":
+    case "subscription.paused":
+      return "incomplete";
+    default:
+      return null;
+  }
+}
+
 /**
- * Processes a signature-verified Stripe webhook event inside an idempotent
- * database transaction. Duplicate `stripe_event_id` deliveries are ignored.
+ * Processes a signature-verified Razorpay webhook event inside an idempotent
+ * database transaction keyed by `(provider = 'razorpay', event_id)`.
  */
-export async function processStripeWebhookEvent(
+export async function processRazorpayWebhookEvent(
   db: AppDb,
-  event: StripeWebhookEventPayload,
+  eventId: string,
+  event: RazorpayWebhookEventPayload,
 ): Promise<{ duplicate: boolean; handled: boolean }> {
-  const obj = event.data.object;
-  const meta = asMetadataRecord(obj.metadata);
-  const metaSiteId = safeUuid(meta?.site_id);
+  const subEntity = event.payload.subscription?.entity;
+  const notes = asNotesRecord(subEntity?.notes);
+  const metaSiteId = safeUuid(notes?.site_id);
 
   return db.transaction(async (tx) => {
     const insertedEvent = await tx
-      .insert(stripeWebhookEvents)
+      .insert(paymentWebhookEvents)
       .values({
-        stripeEventId: event.id,
-        eventType: event.type,
+        provider: "razorpay",
+        eventId,
+        eventType: event.event,
         siteId: metaSiteId,
       })
-      .onConflictDoNothing({ target: [stripeWebhookEvents.stripeEventId] })
-      .returning({ id: stripeWebhookEvents.id });
+      .onConflictDoNothing({
+        target: [paymentWebhookEvents.provider, paymentWebhookEvents.eventId],
+      })
+      .returning({ id: paymentWebhookEvents.id });
 
     if (insertedEvent.length === 0) {
       return { duplicate: true, handled: false };
     }
 
-    if (event.type === "checkout.session.completed") {
-      const siteId = safeUuid(meta?.site_id);
-      const userId = safeUuid(meta?.user_id);
-      const planId = safeUuid(meta?.plan_id);
-      const customerId = asString(obj.customer);
-      const subscriptionId = asString(obj.subscription);
+    const mappedStatus = mapRazorpayEventToStatus(event.event);
+    if (!mappedStatus || !subEntity) {
+      return { duplicate: false, handled: false };
+    }
 
-      if (siteId && userId) {
-        const paymentStatus = asString(obj.payment_status);
-        const initialStatus: MembershipStatus =
-          paymentStatus === "paid" || paymentStatus === "no_payment_required"
+    const subscriptionId = asString(subEntity.id);
+    const customerId = asString(subEntity.customer_id);
+    const currentPeriodEnd = unixToDate(subEntity.current_end);
+    const siteId = safeUuid(notes?.site_id);
+    const userId = safeUuid(notes?.user_id);
+    const planId = safeUuid(notes?.plan_id);
+
+    if (subscriptionId) {
+      const existingBySub = await tx
+        .select({
+          id: memberships.id,
+          siteId: memberships.siteId,
+          status: memberships.status,
+        })
+        .from(memberships)
+        .where(eq(memberships.razorpaySubscriptionId, subscriptionId))
+        .limit(1);
+
+      if (existingBySub[0]) {
+        // Avoid downgrading an already-active member on out-of-order authenticated event.
+        const nextStatus =
+          event.event === "subscription.authenticated" &&
+          existingBySub[0].status === "active"
             ? "active"
-            : "incomplete";
-
-        await tx
-          .insert(memberships)
-          .values({
-            siteId,
-            userId,
-            planId,
-            stripeCustomerId: customerId,
-            stripeSubscriptionId: subscriptionId,
-            status: initialStatus,
-            updatedAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: [memberships.siteId, memberships.userId],
-            set: {
-              planId,
-              stripeCustomerId: customerId,
-              stripeSubscriptionId: subscriptionId,
-              status: initialStatus,
-              updatedAt: new Date(),
-            },
-          });
-        return { duplicate: false, handled: true };
-      }
-      return { duplicate: false, handled: false };
-    }
-
-    if (
-      event.type === "customer.subscription.created" ||
-      event.type === "customer.subscription.updated" ||
-      event.type === "customer.subscription.deleted"
-    ) {
-      const subscriptionId = asString(obj.id);
-      const customerId = asString(obj.customer);
-      const rawStatus =
-        event.type === "customer.subscription.deleted"
-          ? "canceled"
-          : asString(obj.status);
-      const status: MembershipStatus =
-        rawStatus && isMembershipStatus(rawStatus) ? rawStatus : "incomplete";
-      const currentPeriodEnd = unixToDate(obj.current_period_end);
-      const cancelAtPeriodEnd = obj.cancel_at_period_end === true;
-
-      const siteId = safeUuid(meta?.site_id);
-      const userId = safeUuid(meta?.user_id);
-      const planId = safeUuid(meta?.plan_id);
-
-      if (subscriptionId) {
-        const existingBySub = await tx
-          .select({ id: memberships.id, siteId: memberships.siteId })
-          .from(memberships)
-          .where(eq(memberships.stripeSubscriptionId, subscriptionId))
-          .limit(1);
-
-        if (existingBySub[0]) {
-          await tx
-            .update(memberships)
-            .set({
-              status,
-              stripeCustomerId: customerId ?? undefined,
-              currentPeriodEnd,
-              cancelAtPeriodEnd,
-              updatedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(memberships.id, existingBySub[0].id),
-                eq(memberships.siteId, existingBySub[0].siteId),
-              ),
-            );
-          return { duplicate: false, handled: true };
-        }
-      }
-
-      if (siteId && userId) {
-        await tx
-          .insert(memberships)
-          .values({
-            siteId,
-            userId,
-            planId,
-            stripeCustomerId: customerId,
-            stripeSubscriptionId: subscriptionId,
-            status,
-            currentPeriodEnd,
-            cancelAtPeriodEnd,
-            updatedAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: [memberships.siteId, memberships.userId],
-            set: {
-              planId,
-              stripeCustomerId: customerId,
-              stripeSubscriptionId: subscriptionId,
-              status,
-              currentPeriodEnd,
-              cancelAtPeriodEnd,
-              updatedAt: new Date(),
-            },
-          });
-        return { duplicate: false, handled: true };
-      }
-
-      return { duplicate: false, handled: false };
-    }
-
-    if (event.type === "invoice.payment_failed") {
-      const subscriptionId = asString(obj.subscription);
-      if (subscriptionId) {
+            : mappedStatus;
         await tx
           .update(memberships)
-          .set({ status: "past_due", updatedAt: new Date() })
-          .where(eq(memberships.stripeSubscriptionId, subscriptionId));
+          .set({
+            status: nextStatus,
+            razorpayCustomerId: customerId ?? undefined,
+            ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
+            ...(event.event === "subscription.cancelled"
+              ? { cancelAtPeriodEnd: false }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(memberships.id, existingBySub[0].id),
+              eq(memberships.siteId, existingBySub[0].siteId),
+            ),
+          );
         return { duplicate: false, handled: true };
       }
-      return { duplicate: false, handled: false };
+    }
+
+    if (siteId && userId) {
+      await tx
+        .insert(memberships)
+        .values({
+          siteId,
+          userId,
+          planId,
+          razorpayCustomerId: customerId,
+          razorpaySubscriptionId: subscriptionId,
+          status: mappedStatus,
+          currentPeriodEnd,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [memberships.siteId, memberships.userId],
+          set: {
+            planId,
+            razorpayCustomerId: customerId,
+            razorpaySubscriptionId: subscriptionId,
+            status: mappedStatus,
+            ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
+            updatedAt: new Date(),
+          },
+        });
+      return { duplicate: false, handled: true };
     }
 
     return { duplicate: false, handled: false };

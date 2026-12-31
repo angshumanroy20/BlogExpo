@@ -101,22 +101,16 @@ export const serverEnvSchema = z
         message: "CRON_SECRET must be at least 16 characters",
       })
       .optional(),
-    STRIPE_SECRET_KEY: z
+    RAZORPAY_KEY_ID: z
       .string()
       .trim()
       .transform((value) => (value.length > 0 ? value : undefined))
-      .refine((value) => value === undefined || value.startsWith("sk_"), {
-        message: "STRIPE_SECRET_KEY must start with sk_",
+      .refine((value) => value === undefined || value.startsWith("rzp_"), {
+        message: "RAZORPAY_KEY_ID must start with rzp_",
       })
       .optional(),
-    STRIPE_WEBHOOK_SECRET: z
-      .string()
-      .trim()
-      .transform((value) => (value.length > 0 ? value : undefined))
-      .refine((value) => value === undefined || value.startsWith("whsec_"), {
-        message: "STRIPE_WEBHOOK_SECRET must start with whsec_",
-      })
-      .optional(),
+    RAZORPAY_KEY_SECRET: optionalNonEmpty,
+    RAZORPAY_WEBHOOK_SECRET: optionalNonEmpty,
   })
   .superRefine((env, ctx) => {
     const hasGoogleId = Boolean(env.GOOGLE_CLIENT_ID);
@@ -181,15 +175,23 @@ export const serverEnvSchema = z
       });
     }
 
-    if (Boolean(env.STRIPE_SECRET_KEY) !== Boolean(env.STRIPE_WEBHOOK_SECRET)) {
-      ctx.addIssue({
-        code: "custom",
-        path: [
-          env.STRIPE_SECRET_KEY ? "STRIPE_WEBHOOK_SECRET" : "STRIPE_SECRET_KEY",
-        ],
-        message:
-          "Both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET must be set together",
-      });
+    const razorpayEntries = [
+      ["RAZORPAY_KEY_ID", env.RAZORPAY_KEY_ID],
+      ["RAZORPAY_KEY_SECRET", env.RAZORPAY_KEY_SECRET],
+      ["RAZORPAY_WEBHOOK_SECRET", env.RAZORPAY_WEBHOOK_SECRET],
+    ] as const;
+    const razorpayCount = razorpayEntries.filter(([, val]) => Boolean(val)).length;
+    if (razorpayCount > 0 && razorpayCount < razorpayEntries.length) {
+      for (const [key, val] of razorpayEntries) {
+        if (!val) {
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message:
+              "RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET must all be set together",
+          });
+        }
+      }
     }
   });
 
@@ -241,6 +243,10 @@ export function isS3Configured(env: ServerEnv): boolean {
   );
 }
 
-export function isStripeConfigured(env: ServerEnv): boolean {
-  return Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
+export function isRazorpayConfigured(env: ServerEnv): boolean {
+  return Boolean(
+    env.RAZORPAY_KEY_ID &&
+      env.RAZORPAY_KEY_SECRET &&
+      env.RAZORPAY_WEBHOOK_SECRET,
+  );
 }
