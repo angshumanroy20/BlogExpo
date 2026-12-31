@@ -269,14 +269,16 @@ export function DomainsManager({
                     </code>
                   </div>
                   <div className="space-y-1">
-                    <p className="font-semibold">2. Routing CNAME record</p>
+                    <p className="font-semibold">
+                      2. Routing {domain.dns.routingRecordType} record
+                    </p>
                     <p className="text-muted-foreground">Host:</p>
                     <code className="block break-all rounded bg-background px-2 py-1">
-                      {domain.dns.cnameHost}
+                      {domain.dns.routingHost}
                     </code>
                     <p className="text-muted-foreground">Target:</p>
                     <code className="block break-all rounded bg-background px-2 py-1">
-                      {domain.dns.cnameTarget}
+                      {domain.dns.routingTarget}
                     </code>
                   </div>
                 </div>

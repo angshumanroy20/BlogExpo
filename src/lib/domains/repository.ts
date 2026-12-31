@@ -8,6 +8,8 @@ import { HttpError } from "@/lib/http";
 import { type AppDb, requireSiteContext } from "@/lib/sites/repository";
 import {
   getCustomDomainSslProvider,
+  VERCEL_RECOMMENDED_APEX_IP,
+  VERCEL_RECOMMENDED_CNAME,
   verifyDomainOwnershipTxt,
 } from "./provider";
 import {
@@ -31,15 +33,31 @@ export interface SiteDomainItem {
   dns: DnsInstructionRecords;
 }
 
-function getCnameTarget(): string {
+function getRoutingTargets(): {
+  cnameTarget: string;
+  apexIpv4Target?: string;
+} {
   const env = getEnv();
+  const isVercel = Boolean(env.VERCEL_API_TOKEN && env.VERCEL_PROJECT_ID);
   if (env.CUSTOM_DOMAIN_CNAME_TARGET) {
-    return env.CUSTOM_DOMAIN_CNAME_TARGET;
+    return {
+      cnameTarget: env.CUSTOM_DOMAIN_CNAME_TARGET,
+      ...(isVercel ? { apexIpv4Target: VERCEL_RECOMMENDED_APEX_IP } : {}),
+    };
   }
-  return `domains.${env.ROOT_DOMAIN.split(":")[0] ?? "localhost"}`;
+  if (isVercel) {
+    return {
+      cnameTarget: VERCEL_RECOMMENDED_CNAME,
+      apexIpv4Target: VERCEL_RECOMMENDED_APEX_IP,
+    };
+  }
+  return {
+    cnameTarget: `domains.${env.ROOT_DOMAIN.split(":")[0] ?? "localhost"}`,
+  };
 }
 
 function formatDomain(row: typeof siteDomains.$inferSelect): SiteDomainItem {
+  const targets = getRoutingTargets();
   return {
     id: row.id,
     siteId: row.siteId,
@@ -55,7 +73,8 @@ function formatDomain(row: typeof siteDomains.$inferSelect): SiteDomainItem {
     dns: buildDnsInstructions(
       row.hostname,
       row.verificationToken,
-      getCnameTarget(),
+      targets.cnameTarget,
+      targets.apexIpv4Target,
     ),
   };
 }

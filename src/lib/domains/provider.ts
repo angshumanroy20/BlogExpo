@@ -68,7 +68,28 @@ function createManualProvider(): CustomDomainSslProvider {
   };
 }
 
-function createVercelProvider(config: {
+interface VercelDomainVerificationChallenge {
+  type?: string;
+  domain?: string;
+  value?: string;
+  reason?: string;
+}
+
+interface VercelProjectDomainResponse {
+  name?: string;
+  verified?: boolean;
+  verification?: VercelDomainVerificationChallenge[];
+  error?: { code?: string; message?: string };
+}
+
+interface VercelDomainConfigResponse {
+  misconfigured?: boolean;
+}
+
+export const VERCEL_RECOMMENDED_CNAME = "cname.vercel-dns.com";
+export const VERCEL_RECOMMENDED_APEX_IP = "76.76.21.21";
+
+export function createVercelProvider(config: {
   token: string;
   projectId: string;
   teamId?: string;
@@ -80,6 +101,76 @@ function createVercelProvider(config: {
     Authorization: `Bearer ${config.token}`,
     "Content-Type": "application/json",
   };
+
+  async function evaluateVercelStatus(
+    hostname: string,
+    projectDomain: VercelProjectDomainResponse,
+  ): Promise<SslProvisionResult> {
+    let latest = projectDomain;
+
+    // If Vercel ownership verification is pending, trigger `/verify` once.
+    if (latest.verified === false) {
+      const verifyRes = await fetch(
+        `https://api.vercel.com/v9/projects/${encodeURIComponent(config.projectId)}/domains/${encodeURIComponent(hostname)}/verify${teamQuery}`,
+        {
+          method: "POST",
+          headers,
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+      if (verifyRes.ok) {
+        latest = (await verifyRes.json()) as VercelProjectDomainResponse;
+      }
+    }
+
+    if (latest.verified === false) {
+      const challenge = latest.verification?.[0];
+      const detail = challenge?.domain && challenge?.value
+        ? `Add Vercel verification ${challenge.type ?? "TXT"} record: ${challenge.domain} -> ${challenge.value}`
+        : "Vercel domain ownership verification is still pending.";
+      return {
+        provider: "vercel",
+        sslStatus: "provisioning",
+        providerDomainId: latest.name ?? hostname,
+        error: detail,
+      };
+    }
+
+    // `verified: true` from Vercel only means ownership check passed — query
+    // `/v6/domains/{domain}/config` to verify real DNS routing & SSL readiness.
+    const configRes = await fetch(
+      `https://api.vercel.com/v6/domains/${encodeURIComponent(hostname)}/config${teamQuery}`,
+      {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!configRes.ok) {
+      return {
+        provider: "vercel",
+        sslStatus: "provisioning",
+        providerDomainId: latest.name ?? hostname,
+        error: `Vercel DNS config check failed (${configRes.status}). Retry shortly.`,
+      };
+    }
+
+    const domainConfig = (await configRes.json()) as VercelDomainConfigResponse;
+    if (domainConfig.misconfigured) {
+      return {
+        provider: "vercel",
+        sslStatus: "provisioning",
+        providerDomainId: latest.name ?? hostname,
+        error: `DNS is not pointed to Vercel yet. Set a CNAME to ${VERCEL_RECOMMENDED_CNAME} (or an A record to ${VERCEL_RECOMMENDED_APEX_IP} for apex domains).`,
+      };
+    }
+
+    return {
+      provider: "vercel",
+      sslStatus: "active",
+      providerDomainId: latest.name ?? hostname,
+    };
+  }
 
   return {
     name: "vercel",
@@ -93,6 +184,10 @@ function createVercelProvider(config: {
           signal: AbortSignal.timeout(5000),
         },
       );
+      if (response.status === 409) {
+        // Domain may already be attached to this project; inspect its live status.
+        return this.checkSslStatus(hostname, hostname);
+      }
       if (!response.ok) {
         return {
           provider: "vercel",
@@ -101,15 +196,8 @@ function createVercelProvider(config: {
           error: `Vercel domain provisioning failed (${response.status})`,
         };
       }
-      const data = (await response.json()) as {
-        name?: string;
-        verified?: boolean;
-      };
-      return {
-        provider: "vercel",
-        sslStatus: data.verified ? "active" : "provisioning",
-        providerDomainId: data.name ?? hostname,
-      };
+      const data = (await response.json()) as VercelProjectDomainResponse;
+      return evaluateVercelStatus(hostname, data);
     },
     async checkSslStatus(hostname, providerDomainId) {
       const target = providerDomainId ?? hostname;
@@ -126,15 +214,11 @@ function createVercelProvider(config: {
           provider: "vercel",
           sslStatus: "error",
           providerDomainId: target,
-          error: `Vercel SSL status check failed (${response.status})`,
+          error: `Vercel domain status check failed (${response.status})`,
         };
       }
-      const data = (await response.json()) as { verified?: boolean };
-      return {
-        provider: "vercel",
-        sslStatus: data.verified ? "active" : "provisioning",
-        providerDomainId: target,
-      };
+      const data = (await response.json()) as VercelProjectDomainResponse;
+      return evaluateVercelStatus(target, data);
     },
     async removeDomain(hostname, providerDomainId) {
       const target = providerDomainId ?? hostname;

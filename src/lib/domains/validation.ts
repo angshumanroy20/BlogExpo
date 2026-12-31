@@ -74,18 +74,47 @@ export const resolveDomainQuerySchema = z
 export interface DnsInstructionRecords {
   txtHost: string;
   txtValue: string;
+  routingRecordType: "A" | "CNAME";
+  routingHost: string;
+  routingTarget: string;
   cnameHost: string;
   cnameTarget: string;
+}
+
+/**
+ * Best-effort check for apex domains (e.g. `example.com`) vs subdomains
+ * (`blog.example.com`). Accounts for common multi-part suffixes like `.co.uk`.
+ */
+export function isApexDomain(hostname: string): boolean {
+  const parts = normalizeHostname(hostname).split(".").filter(Boolean);
+  if (parts.length <= 2) {
+    return true;
+  }
+  if (
+    parts.length === 3 &&
+    parts[1] &&
+    parts[2] &&
+    parts[2].length === 2 &&
+    ["co", "com", "org", "net", "gov", "ac", "edu"].includes(parts[1])
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function buildDnsInstructions(
   hostname: string,
   verificationToken: string,
   cnameTarget: string,
+  apexIpv4Target?: string,
 ): DnsInstructionRecords {
+  const useApexA = Boolean(apexIpv4Target) && isApexDomain(hostname);
   return {
     txtHost: `_blogexpo-verify.${hostname}`,
     txtValue: `blogexpo-site-verification=${verificationToken}`,
+    routingRecordType: useApexA ? "A" : "CNAME",
+    routingHost: hostname,
+    routingTarget: useApexA ? (apexIpv4Target as string) : cnameTarget,
     cnameHost: hostname,
     cnameTarget,
   };

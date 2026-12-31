@@ -46,6 +46,9 @@ describe("custom domain validation", () => {
     expect(dns).toEqual({
       txtHost: "_blogexpo-verify.blog.example.com",
       txtValue: "blogexpo-site-verification=tok123",
+      routingRecordType: "CNAME",
+      routingHost: "blog.example.com",
+      routingTarget: "domains.blogexpo.app",
       cnameHost: "blog.example.com",
       cnameTarget: "domains.blogexpo.app",
     });
