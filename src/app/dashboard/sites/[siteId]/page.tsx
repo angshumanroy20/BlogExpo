@@ -118,6 +118,18 @@ async function SiteDetailContent({
             Media
           </Link>
           <Link
+            href={`/dashboard/sites/${site.id}/theme`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Theme
+          </Link>
+          <Link
+            href={`/dashboard/sites/${site.id}/domains`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Domains
+          </Link>
+          <Link
             href="/dashboard"
             className={buttonVariants({ variant: "ghost", size: "sm" })}
           >

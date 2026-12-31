@@ -14,6 +14,10 @@ import {
   user,
 } from "@/db/schema";
 import type { TiptapDoc } from "@/lib/posts/content";
+import {
+  resolveThemeConfig,
+  type SiteThemeConfig,
+} from "@/lib/themes/contract";
 import { siteCacheTags } from "./cache";
 import { sanitizeRelativeRedirectPath } from "./hosts";
 
@@ -31,6 +35,7 @@ export interface PublicSiteInfo {
   slug: string;
   tagline: string | null;
   accentColor: string;
+  themeConfig: SiteThemeConfig;
   navPages: PublicNavPage[];
 }
 
@@ -234,6 +239,7 @@ export async function getCachedPublicSite(
       slug: sites.slug,
       tagline: sites.tagline,
       accentColor: sites.accentColor,
+      themeConfig: sites.themeConfig,
     })
     .from(sites)
     .where(and(eq(sites.slug, normalized), isNull(sites.deletedAt)))
@@ -263,12 +269,15 @@ export async function getCachedPublicSite(
     .orderBy(asc(pages.navOrder), asc(pages.title))
     .limit(8);
 
+  const themeConfig = resolveThemeConfig(site.themeConfig, site.accentColor);
+
   return {
     id: site.id,
     name: site.name,
     slug: site.slug,
     tagline: site.tagline,
-    accentColor: site.accentColor ?? "#18181b",
+    accentColor: themeConfig.accentColor,
+    themeConfig,
     navPages,
   };
 }

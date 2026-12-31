@@ -1,30 +1,66 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { isValidCustomDomainHostname } from "@/lib/domains/validation";
 import {
   extractSiteSlugFromHost,
   isPlatformPath,
 } from "@/lib/public/hosts";
 
+async function resolveCustomDomainSlug(
+  request: NextRequest,
+  host: string,
+  rootDomain: string,
+): Promise<string | null> {
+  const hostname = host.split(":")[0] ?? "";
+  if (!isValidCustomDomainHostname(hostname, rootDomain)) {
+    return null;
+  }
+
+  try {
+    const resolveUrl = new URL("/api/domains/resolve", request.url);
+    resolveUrl.searchParams.set("host", hostname);
+    const response = await fetch(resolveUrl, {
+      signal: AbortSignal.timeout(1500),
+      headers: { "x-blogexpo-internal": "1" },
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const body = (await response.json()) as { siteSlug?: unknown };
+    return typeof body.siteSlug === "string" && body.siteSlug.length > 0
+      ? body.siteSlug
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Lightweight Next.js 16 Proxy for subdomain-based tenant routing.
- * Never performs authorization — only maps `{slug}.{ROOT_DOMAIN}` requests
- * onto the public `/sites/{slug}/...` App Router subtree.
+ * Lightweight Next.js 16 Proxy for subdomain and verified custom-domain routing.
+ * Never performs authorization — only maps validated tenant hosts onto the
+ * public `/sites/{slug}/...` App Router subtree.
  */
-export function proxy(request: NextRequest): NextResponse {
+export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
   if (isPlatformPath(pathname) || pathname.startsWith("/sites/")) {
     return NextResponse.next();
   }
 
   const host = request.headers.get("host");
+  if (!host) {
+    return NextResponse.next();
+  }
+
   const rootDomain = process.env.ROOT_DOMAIN ?? "localhost:3000";
-  const siteSlug = extractSiteSlugFromHost(host, rootDomain);
+  let siteSlug = extractSiteSlugFromHost(host, rootDomain);
+  if (!siteSlug) {
+    siteSlug = await resolveCustomDomainSlug(request, host, rootDomain);
+  }
   if (!siteSlug) {
     return NextResponse.next();
   }
 
   const rewriteUrl = request.nextUrl.clone();
-  const targetPath =
-    pathname === "/sitemap.xml" ? "/sitemap-xml" : pathname;
+  const targetPath = pathname === "/sitemap.xml" ? "/sitemap-xml" : pathname;
   rewriteUrl.pathname =
     targetPath === "/" ? `/sites/${siteSlug}` : `/sites/${siteSlug}${targetPath}`;
 

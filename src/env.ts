@@ -87,6 +87,12 @@ export const serverEnvSchema = z
     S3_FORCE_PATH_STYLE: booleanFlagSchema,
     MEDIA_MAX_UPLOAD_BYTES: optionalPositiveInt,
     SITE_STORAGE_LIMIT_BYTES: optionalPositiveInt,
+    CUSTOM_DOMAIN_CNAME_TARGET: optionalNonEmpty,
+    VERCEL_API_TOKEN: optionalNonEmpty,
+    VERCEL_PROJECT_ID: optionalNonEmpty,
+    VERCEL_TEAM_ID: optionalNonEmpty,
+    CLOUDFLARE_API_TOKEN: optionalNonEmpty,
+    CLOUDFLARE_ZONE_ID: optionalNonEmpty,
   })
   .superRefine((env, ctx) => {
     const hasGoogleId = Boolean(env.GOOGLE_CLIENT_ID);
@@ -128,6 +134,27 @@ export const serverEnvSchema = z
           });
         }
       }
+    }
+
+    if (Boolean(env.VERCEL_API_TOKEN) !== Boolean(env.VERCEL_PROJECT_ID)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [env.VERCEL_API_TOKEN ? "VERCEL_PROJECT_ID" : "VERCEL_API_TOKEN"],
+        message: "Both VERCEL_API_TOKEN and VERCEL_PROJECT_ID must be set together",
+      });
+    }
+
+    if (Boolean(env.CLOUDFLARE_API_TOKEN) !== Boolean(env.CLOUDFLARE_ZONE_ID)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [
+          env.CLOUDFLARE_API_TOKEN
+            ? "CLOUDFLARE_ZONE_ID"
+            : "CLOUDFLARE_API_TOKEN",
+        ],
+        message:
+          "Both CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID must be set together",
+      });
     }
   });
 

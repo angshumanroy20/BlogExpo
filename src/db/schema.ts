@@ -17,6 +17,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { TiptapDoc } from "@/lib/posts/content";
+import type { SiteThemeConfig } from "@/lib/themes/contract";
 
 /**
  * Better Auth core tables (UUID primary keys, UTC timestamptz).
@@ -152,6 +153,7 @@ export const sites = pgTable(
     metadata: text("metadata"),
     tagline: text("tagline"),
     accentColor: text("accent_color").default("#18181b"),
+    themeConfig: jsonb("theme_config").$type<SiteThemeConfig>(),
     storageLimitBytes: bigint("storage_limit_bytes", { mode: "number" })
       .notNull()
       .default(104_857_600),
@@ -748,10 +750,56 @@ export const redirects = pgTable(
   ],
 );
 
+/**
+ * Per-site custom domains with DNS TXT ownership verification and SSL state.
+ */
+export const siteDomains = pgTable(
+  "site_domains",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    hostname: text("hostname").notNull().unique(),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    verificationToken: text("verification_token").notNull(),
+    status: text("status").notNull().default("pending_verification"),
+    sslStatus: text("ssl_status").notNull().default("pending"),
+    sslProvider: text("ssl_provider").notNull().default("manual"),
+    providerDomainId: text("provider_domain_id"),
+    lastError: text("last_error"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("site_domains_site_status_idx").on(table.siteId, table.status),
+    check(
+      "site_domains_status_check",
+      sql`${table.status} IN ('pending_verification', 'verified', 'active', 'failed')`,
+    ),
+    check(
+      "site_domains_ssl_status_check",
+      sql`${table.sslStatus} IN ('pending', 'provisioning', 'active', 'error', 'manual')`,
+    ),
+    check(
+      "site_domains_ssl_provider_check",
+      sql`${table.sslProvider} IN ('vercel', 'cloudflare', 'manual')`,
+    ),
+  ],
+);
+
 export type User = typeof user.$inferSelect;
 export type TwoFactor = typeof twoFactor.$inferSelect;
 export type Site = typeof sites.$inferSelect;
 export type NewSite = typeof sites.$inferInsert;
+export type SiteDomain = typeof siteDomains.$inferSelect;
 export type SiteMember = typeof siteMembers.$inferSelect;
 export type SiteInvitation = typeof siteInvitations.$inferSelect;
 export type AuditLog = typeof auditLogs.$inferSelect;
