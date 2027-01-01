@@ -57,6 +57,14 @@ export function handleApiError(error: unknown): NextResponse {
       { status: 409 },
     );
   }
+  if (error instanceof Error) {
+    const safeMessage = error.message
+      .replace(/postgres(?:ql)?:\/\/[^\s"'`]+/gi, "postgres://[redacted]")
+      .slice(0, 240);
+    console.error(`[api:error] ${error.name}: ${safeMessage}`);
+  } else {
+    console.error("[api:error] Unknown error");
+  }
   return NextResponse.json(
     { error: "Internal server error" },
     { status: 500 },
