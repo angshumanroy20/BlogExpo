@@ -433,6 +433,27 @@ export async function completeMediaUpload(
       .where(and(eq(media.id, mediaId), eq(media.siteId, ctx.siteId)));
     throw new HttpError(413, "Uploaded file exceeded the maximum size limit");
   }
+  if (head.contentType) {
+    const normalizedType = head.contentType.split(";", 1)[0]?.trim().toLowerCase();
+    if (
+      normalizedType &&
+      normalizedType !== "application/octet-stream" &&
+      normalizedType !== "image/jpeg" &&
+      normalizedType !== "image/png" &&
+      normalizedType !== "image/webp" &&
+      normalizedType !== "image/avif"
+    ) {
+      await deleteStorageObject(pendingKey);
+      await db
+        .update(media)
+        .set({ status: "failed" })
+        .where(and(eq(media.id, mediaId), eq(media.siteId, ctx.siteId)));
+      throw new HttpError(
+        400,
+        "Disallowed upload content type (SVG, HTML, and non-image files are blocked).",
+      );
+    }
+  }
 
   const rawBytes = await getStorageObjectBytes(pendingKey, maxUploadBytes);
   let processed;

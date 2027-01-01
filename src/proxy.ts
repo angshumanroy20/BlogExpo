@@ -4,6 +4,7 @@ import {
   extractSiteSlugFromHost,
   isPlatformPath,
 } from "@/lib/public/hosts";
+import { checkSameOriginCsrf } from "@/lib/security/csrf";
 
 async function resolveCustomDomainSlug(
   request: NextRequest,
@@ -41,6 +42,22 @@ async function resolveCustomDomainSlug(
  */
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
+
+  if (pathname.startsWith("/api/")) {
+    const csrf = checkSameOriginCsrf(request, {
+      pathname,
+      appUrl: process.env.APP_URL,
+      betterAuthUrl: process.env.BETTER_AUTH_URL,
+    });
+    if (!csrf.allowed) {
+      return NextResponse.json(
+        { error: "Cross-site request blocked" },
+        { status: 403 },
+      );
+    }
+    return NextResponse.next();
+  }
+
   if (isPlatformPath(pathname) || pathname.startsWith("/sites/")) {
     return NextResponse.next();
   }

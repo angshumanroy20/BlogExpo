@@ -4,6 +4,7 @@ import { getServerSession } from "@/lib/auth";
 import { handleApiError } from "@/lib/http";
 import { completeMediaUpload } from "@/lib/media/repository";
 import { completeMediaSchema, mediaIdSchema } from "@/lib/media/validation";
+import { authActionRateLimiter, getRequestClientKey } from "@/lib/rate-limit";
 import { siteIdSchema } from "@/lib/sites/validation";
 
 interface RouteParams {
@@ -20,6 +21,21 @@ export async function POST(
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 },
+      );
+    }
+
+    const rate = authActionRateLimiter.check(
+      `media:complete:${getRequestClientKey(request, session.user.id)}`,
+      30,
+      60_000,
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many upload finalizations. Try again shortly." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
       );
     }
 

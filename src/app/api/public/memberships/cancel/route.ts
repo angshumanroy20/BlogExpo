@@ -10,6 +10,7 @@ import {
 } from "@/lib/memberships/repository";
 import { getCachedPublicSite } from "@/lib/public/queries";
 import { resolvePublicSiteSlugFromRequest } from "@/lib/public/resolve-request-site";
+import { authActionRateLimiter, getRequestClientKey } from "@/lib/rate-limit";
 
 export async function POST(request: Request): Promise<NextResponse> {
   try {
@@ -30,6 +31,21 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 },
+      );
+    }
+
+    const rate = authActionRateLimiter.check(
+      `membership:cancel:${getRequestClientKey(request, session.user.id)}`,
+      10,
+      60_000,
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait a minute." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
       );
     }
 

@@ -16,6 +16,27 @@ interface Bucket {
  */
 export class MemoryRateLimiter {
   private readonly buckets = new Map<string, Bucket>();
+  private readonly maxBuckets: number;
+
+  constructor(maxBuckets = 10_000) {
+    this.maxBuckets = Math.max(1, maxBuckets);
+  }
+
+  private evictIfNeeded(nowMs: number): void {
+    if (this.buckets.size < this.maxBuckets) {
+      return;
+    }
+    for (const [key, bucket] of this.buckets) {
+      if (nowMs >= bucket.resetAt) {
+        this.buckets.delete(key);
+      }
+    }
+    while (this.buckets.size >= this.maxBuckets) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
+    }
+  }
 
   check(
     key: string,
@@ -25,6 +46,9 @@ export class MemoryRateLimiter {
   ): RateLimitResult {
     const existing = this.buckets.get(key);
     if (!existing || nowMs >= existing.resetAt) {
+      if (!existing) {
+        this.evictIfNeeded(nowMs);
+      }
       this.buckets.set(key, { count: 1, resetAt: nowMs + windowMs });
       return {
         allowed: true,
@@ -49,6 +73,10 @@ export class MemoryRateLimiter {
     };
   }
 
+  size(): number {
+    return this.buckets.size;
+  }
+
   reset(): void {
     this.buckets.clear();
   }
@@ -60,8 +88,12 @@ export function getRequestClientKey(request: Request, userId?: string): string {
   if (userId) {
     return `user:${userId}`;
   }
+  // Prefer edge-set x-real-ip over spoofable leftmost x-forwarded-for.
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) {
+    return `ip:${realIp}`;
+  }
   const forwarded = request.headers.get("x-forwarded-for");
   const firstIp = forwarded?.split(",")[0]?.trim();
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  return `ip:${firstIp || realIp || "unknown"}`;
+  return `ip:${firstIp || "unknown"}`;
 }

@@ -9,6 +9,7 @@ import {
   processImportJobBatch,
 } from "@/lib/import/repository";
 import { MAX_WXR_BYTES } from "@/lib/import/wxr-parser";
+import { authActionRateLimiter, getRequestClientKey } from "@/lib/rate-limit";
 import { siteIdSchema } from "@/lib/sites/validation";
 
 const jsonUploadSchema = z
@@ -47,6 +48,21 @@ export async function POST(
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 },
+      );
+    }
+
+    const rate = authActionRateLimiter.check(
+      `import:create:${getRequestClientKey(request, session.user.id)}`,
+      5,
+      60_000,
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many import requests. Please wait a minute." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
       );
     }
 

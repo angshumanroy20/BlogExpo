@@ -7,6 +7,7 @@ import {
   getImportJobById,
   processImportJobBatch,
 } from "@/lib/import/repository";
+import { authActionRateLimiter, getRequestClientKey } from "@/lib/rate-limit";
 import { siteIdSchema } from "@/lib/sites/validation";
 
 const jobIdSchema = z.uuid("Invalid import job ID");
@@ -16,7 +17,7 @@ interface RouteParams {
 }
 
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: RouteParams,
 ): Promise<NextResponse> {
   try {
@@ -25,6 +26,21 @@ export async function POST(
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 },
+      );
+    }
+
+    const rate = authActionRateLimiter.check(
+      `import:resume:${getRequestClientKey(request, session.user.id)}`,
+      10,
+      60_000,
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many resume attempts. Please wait a minute." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
       );
     }
 

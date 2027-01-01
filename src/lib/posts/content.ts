@@ -8,8 +8,12 @@ export function isSafeHref(raw: string): boolean {
   if (!value || /[\u0000-\u001f\u007f]/.test(value)) {
     return false;
   }
-  if (value.startsWith("/") && !value.startsWith("//")) {
-    return true;
+  if (value.startsWith("/")) {
+    // Reject protocol-relative // and backslash-prefixed /\ (browser normalizes to //).
+    return !value.startsWith("//") && !value.includes("\\");
+  }
+  if (value.startsWith("\\")) {
+    return false;
   }
   if (value.startsWith("#")) {
     return true;
@@ -31,8 +35,11 @@ export function isSafeImageSrc(raw: string): boolean {
   if (!value || /[\u0000-\u001f\u007f]/.test(value)) {
     return false;
   }
-  if (value.startsWith("/") && !value.startsWith("//")) {
-    return true;
+  if (value.startsWith("/")) {
+    return !value.startsWith("//") && !value.includes("\\");
+  }
+  if (value.startsWith("\\")) {
+    return false;
   }
   try {
     const parsed = new URL(value);

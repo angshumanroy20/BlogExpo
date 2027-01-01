@@ -49,7 +49,19 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
-    const rawBody: unknown = await request.json().catch(() => null);
+    const rawText = await request.text();
+    if (Buffer.byteLength(rawText, "utf8") > 16_384) {
+      return NextResponse.json(
+        { error: "Comment payload is too large." },
+        { status: 413 },
+      );
+    }
+    let rawBody: unknown = null;
+    try {
+      rawBody = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      rawBody = null;
+    }
     const input = submitCommentSchema.parse(rawBody);
 
     const postRate = authActionRateLimiter.check(
