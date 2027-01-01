@@ -17,6 +17,12 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type {
+  ImportItemMap,
+  ImportReportEntry,
+  ImportStats,
+  NormalizedWxrBundle,
+} from "@/lib/import/types";
 import type { TiptapDoc } from "@/lib/posts/content";
 import type { SiteThemeConfig } from "@/lib/themes/contract";
 
@@ -1076,6 +1082,73 @@ export const pageViewsDaily = pgTable(
   ],
 );
 
+/**
+ * Resumable WordPress WXR import jobs with structured conversion report.
+ */
+export const importJobs = pgTable(
+  "import_jobs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    createdByUserId: uuid("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    sourceFilename: text("source_filename").notNull(),
+    status: text("status").notNull().default("queued"),
+    totalItems: integer("total_items").notNull().default(0),
+    processedItems: integer("processed_items").notNull().default(0),
+    cursorIndex: integer("cursor_index").notNull().default(0),
+    payloadJson: jsonb("payload_json").$type<NormalizedWxrBundle>().notNull(),
+    itemMapJson: jsonb("item_map_json")
+      .$type<ImportItemMap>()
+      .notNull()
+      .default({
+        categoryIds: {},
+        tagIds: {},
+        attachmentUrls: {},
+        postIds: {},
+        commentIds: {},
+      }),
+    statsJson: jsonb("stats_json")
+      .$type<ImportStats>()
+      .notNull()
+      .default({
+        postsImported: 0,
+        pagesImported: 0,
+        categoriesImported: 0,
+        tagsImported: 0,
+        commentsImported: 0,
+        imagesImported: 0,
+        redirectsCreated: 0,
+        skipped: 0,
+      }),
+    reportJson: jsonb("report_json")
+      .$type<ImportReportEntry[]>()
+      .notNull()
+      .default([]),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("import_jobs_site_created_idx").on(table.siteId, table.createdAt),
+    index("import_jobs_status_idx").on(table.status, table.updatedAt),
+    check(
+      "import_jobs_status_check",
+      sql`${table.status} IN ('queued', 'processing', 'paused', 'completed', 'failed')`,
+    ),
+  ],
+);
+
 export type User = typeof user.$inferSelect;
 export type TwoFactor = typeof twoFactor.$inferSelect;
 export type Site = typeof sites.$inferSelect;
@@ -1088,6 +1161,7 @@ export type Membership = typeof memberships.$inferSelect;
 export type PaymentWebhookEvent = typeof paymentWebhookEvents.$inferSelect;
 export type StripeWebhookEvent = typeof stripeWebhookEvents.$inferSelect;
 export type PageViewDaily = typeof pageViewsDaily.$inferSelect;
+export type ImportJob = typeof importJobs.$inferSelect;
 export type SiteMember = typeof siteMembers.$inferSelect;
 export type SiteInvitation = typeof siteInvitations.$inferSelect;
 export type AuditLog = typeof auditLogs.$inferSelect;

@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rss [
+  <!ENTITY xxe SYSTEM "file:///etc/passwd">
+]>
+<rss version="2.0"
+  xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
+  xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:wp="http://wordpress.org/export/1.2/">
+  <channel>
+    <title>Messy Legacy Blog &amp; Notes</title>
+    <link>https://old.example.com</link>
+    <wp:author>
+      <wp:author_login><![CDATA[maya]]></wp:author_login>
+      <wp:author_email><![CDATA[owner@example.test]]></wp:author_email>
+      <wp:author_display_name><![CDATA[Maya Patel]]></wp:author_display_name>
+    </wp:author>
+    <wp:author>
+      <wp:author_login><![CDATA[guest_writer]]></wp:author_login>
+      <wp:author_email><![CDATA[ghost@old.example.com]]></wp:author_email>
+      <wp:author_display_name><![CDATA[Guest Writer]]></wp:author_display_name>
+    </wp:author>
+    <wp:category>
+      <wp:category_nicename><![CDATA[engineering]]></wp:category_nicename>
+      <wp:category_parent><![CDATA[]]></wp:category_parent>
+      <wp:cat_name><![CDATA[Engineering]]></wp:cat_name>
+    </wp:category>
+    <wp:category>
+      <wp:category_nicename><![CDATA[databases]]></wp:category_nicename>
+      <wp:category_parent><![CDATA[engineering]]></wp:category_parent>
+      <wp:cat_name><![CDATA[Databases]]></wp:cat_name>
+    </wp:category>
+    <wp:tag>
+      <wp:tag_slug><![CDATA[wordpress-migration]]></wp:tag_slug>
+      <wp:tag_name><![CDATA[WordPress Migration]]></wp:tag_name>
+    </wp:tag>
+
+    <!-- Attachment 1: Valid public HTTPS image -->
+    <item>
+      <title>Hero Cover</title>
+      <wp:post_id>101</wp:post_id>
+      <wp:post_type>attachment</wp:post_type>
+      <wp:attachment_url>https://cdn.example.com/uploads/hero.jpg</wp:attachment_url>
+      <wp:postmeta>
+        <wp:meta_key>_wp_attachment_image_alt</wp:meta_key>
+        <wp:meta_value><![CDATA[Sunset over mountain lake]]></wp:meta_value>
+      </wp:postmeta>
+    </item>
+
+    <!-- Attachment 2: SSRF attempt against loopback IP -->
+    <item>
+      <title>Evil Localhost Image</title>
+      <wp:post_id>102</wp:post_id>
+      <wp:post_type>attachment</wp:post_type>
+      <wp:attachment_url>http://127.0.0.1:8080/internal.png</wp:attachment_url>
+    </item>
+
+    <!-- Post 1: Messy Gutenberg + Classic + Shortcodes + XSS + Embeds + Table + Comments -->
+    <item>
+      <title><![CDATA[Messy Gutenberg &mdash; Post &#x1F680;]]></title>
+      <link>https://old.example.com/2023/05/12/messy-gutenberg-post/</link>
+      <pubDate>Fri, 12 May 2023 09:30:00 +0000</pubDate>
+      <dc:creator><![CDATA[maya]]></dc:creator>
+      <content:encoded><![CDATA[<!-- wp:heading {"level":1} -->
+<h1>Old H1 heading &amp; नमस्ते</h1>
+<!-- /wp:heading -->
+
+<p>Intro with <b>unclosed bold and <em>italic &rsquo;quotes&rsquo;</em></p>
+
+[gallery ids="101,102" columns="3"]
+[contact-form-7 id="42" title="Contact"]
+[caption id="attachment_101" align="aligncenter"]<img src="https://cdn.example.com/uploads/hero.jpg" alt="Lake"/>A caption survives[/caption]
+[custom_cta color="blue"]Legacy promo[/custom_cta]
+
+<!-- wp:jetpack/contact-form {"to":"a@b.com"} /-->
+
+<script>alert('xss')</script>
+<style>body{display:none}</style>
+<p><a href="javascript:alert(1)">Bad link</a> and <a href="https://blogexpo.app">Good link</a></p>
+<p><img src="javascript:alert(1)" alt="evil" /></p>
+
+<iframe src="https://evil.example/widget"></iframe>
+<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="Demo"></iframe>
+
+<pre><code>const arr = [gallery]; // must NOT strip inside code!</code></pre>
+
+<ul><li>Item one</li><li>Item two</li></ul>
+<blockquote><p>Quoted wisdom &mdash; author</p></blockquote>
+<table><tr><th>Col A</th><th>Col B</th></tr><tr><td>Val 1</td><td>Val 2</td></tr></table>
+<hr />
+]]></content:encoded>
+      <excerpt:encoded><![CDATA[A messy real-world post excerpt.]]></excerpt:encoded>
+      <wp:post_id>201</wp:post_id>
+      <wp:post_date_gmt>2023-05-12 09:30:00</wp:post_date_gmt>
+      <wp:post_name><![CDATA[messy-gutenberg-post]]></wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_type>post</wp:post_type>
+      <category domain="category" nicename="databases"><![CDATA[Databases]]></category>
+      <category domain="post_tag" nicename="wordpress-migration"><![CDATA[WordPress Migration]]></category>
+      <wp:postmeta>
+        <wp:meta_key>_thumbnail_id</wp:meta_key>
+        <wp:meta_value><![CDATA[101]]></wp:meta_value>
+      </wp:postmeta>
+      <wp:postmeta>
+        <wp:meta_key>_yoast_wpseo_title</wp:meta_key>
+        <wp:meta_value><![CDATA[SEO Title Override]]></wp:meta_value>
+      </wp:postmeta>
+      <wp:postmeta>
+        <wp:meta_key>_yoast_wpseo_metadesc</wp:meta_key>
+        <wp:meta_value><![CDATA[SEO Description Override]]></wp:meta_value>
+      </wp:postmeta>
+      <wp:comment>
+        <wp:comment_id>1</wp:comment_id>
+        <wp:comment_parent>0</wp:comment_parent>
+        <wp:comment_author><![CDATA[Reader One]]></wp:comment_author>
+        <wp:comment_author_email><![CDATA[r1@example.test]]></wp:comment_author_email>
+        <wp:comment_date_gmt>2023-05-13 10:00:00</wp:comment_date_gmt>
+        <wp:comment_content><![CDATA[Root approved comment!]]></wp:comment_content>
+        <wp:comment_approved>1</wp:comment_approved>
+      </wp:comment>
+      <wp:comment>
+        <wp:comment_id>2</wp:comment_id>
+        <wp:comment_parent>1</wp:comment_parent>
+        <wp:comment_author><![CDATA[Maya]]></wp:comment_author>
+        <wp:comment_author_email><![CDATA[owner@example.test]]></wp:comment_author_email>
+        <wp:comment_date_gmt>2023-05-13 11:00:00</wp:comment_date_gmt>
+        <wp:comment_content><![CDATA[Threaded reply!]]></wp:comment_content>
+        <wp:comment_approved>1</wp:comment_approved>
+      </wp:comment>
+      <wp:comment>
+        <wp:comment_id>3</wp:comment_id>
+        <wp:comment_parent>0</wp:comment_parent>
+        <wp:comment_author><![CDATA[Spam Bot]]></wp:comment_author>
+        <wp:comment_author_email><![CDATA[spam@bad.test]]></wp:comment_author_email>
+        <wp:comment_content><![CDATA[Buy cheap stuff]]></wp:comment_content>
+        <wp:comment_approved>spam</wp:comment_approved>
+      </wp:comment>
+      <wp:comment>
+        <wp:comment_id>4</wp:comment_id>
+        <wp:comment_parent>0</wp:comment_parent>
+        <wp:comment_author><![CDATA[Trash Comment]]></wp:comment_author>
+        <wp:comment_content><![CDATA[Deleted]]></wp:comment_content>
+        <wp:comment_approved>trash</wp:comment_approved>
+      </wp:comment>
+    </item>
+
+    <!-- Post 2: Classic wpautop plain text + 0000-00-00 date fallback + unmatched author -->
+    <item>
+      <title>Classic Plaintext Essay</title>
+      <link>https://old.example.com/classic-plaintext-essay/</link>
+      <pubDate>Tue, 02 Jan 2024 14:00:00 +0000</pubDate>
+      <dc:creator><![CDATA[guest_writer]]></dc:creator>
+      <content:encoded><![CDATA[First paragraph without any p tags.
+With a single line break.
+
+Second paragraph [sic] remains intact.]]></content:encoded>
+      <wp:post_id>202</wp:post_id>
+      <wp:post_date_gmt>0000-00-00 00:00:00</wp:post_date_gmt>
+      <wp:post_name><![CDATA[classic-plaintext-essay]]></wp:post_name>
+      <wp:status>draft</wp:status>
+      <wp:post_type>post</wp:post_type>
+    </item>
+
+    <!-- Post 3: Trashed post (should be skipped) -->
+    <item>
+      <title>Trashed Post</title>
+      <wp:post_id>203</wp:post_id>
+      <wp:post_name>trashed-post</wp:post_name>
+      <wp:status>trash</wp:status>
+      <wp:post_type>post</wp:post_type>
+    </item>
+
+    <!-- Page 1: Static page with legacy URL redirect -->
+    <item>
+      <title>About Us</title>
+      <link>https://old.example.com/company/about-us/</link>
+      <wp:post_id>301</wp:post_id>
+      <wp:post_name>about</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_type>page</wp:post_type>
+      <content:encoded><![CDATA[<p>About our independent publication.</p>]]></content:encoded>
+    </item>
+  </channel>
+</rss>

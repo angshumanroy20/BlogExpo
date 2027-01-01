@@ -135,12 +135,20 @@ async function SiteDetailContent({
             Analytics
           </Link>
           {canEditSettings ? (
-            <Link
-              href={`/dashboard/sites/${site.id}/memberships`}
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              Memberships
-            </Link>
+            <>
+              <Link
+                href={`/dashboard/sites/${site.id}/memberships`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                Memberships
+              </Link>
+              <Link
+                href={`/dashboard/sites/${site.id}/import-export`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                Import / Export
+              </Link>
+            </>
           ) : null}
           <Link
             href={`/dashboard/sites/${site.id}/media`}
