@@ -9,7 +9,8 @@ set -euo pipefail
 #
 # Optional:
 #   DUMP_PATH=/path/to/output.dump  (keeps archive at that path instead of a temp file)
-#   SKIP_CLEAN=1                    (skip --clean if target DB is guaranteed empty)
+#   SKIP_CLEAN=1                    (skip --clean if target DB is guaranteed empty; filters
+#                                    pre-existing `SCHEMA - public` entry from pg_restore TOC)
 
 : "${SOURCE_DATABASE_URL:?SOURCE_DATABASE_URL is required}"
 : "${RESTORE_DATABASE_URL:?RESTORE_DATABASE_URL is required}"
@@ -18,6 +19,13 @@ if [ "$SOURCE_DATABASE_URL" = "$RESTORE_DATABASE_URL" ]; then
   echo "ERROR: RESTORE_DATABASE_URL must be different from SOURCE_DATABASE_URL." >&2
   exit 1
 fi
+
+ARCHIVE=""
+CLEANUP_ARCHIVE=0
+TOC_LIST=""
+FILTERED_TOC=""
+SRC_COUNTS=""
+DST_COUNTS=""
 
 if [ -n "${DUMP_PATH:-}" ]; then
   ARCHIVE="$DUMP_PATH"
@@ -28,9 +36,10 @@ else
 fi
 
 cleanup() {
-  if [ "$CLEANUP_ARCHIVE" -eq 1 ] && [ -f "$ARCHIVE" ]; then
+  if [ "$CLEANUP_ARCHIVE" -eq 1 ] && [ -n "$ARCHIVE" ] && [ -f "$ARCHIVE" ]; then
     rm -f "$ARCHIVE"
   fi
+  rm -f "$TOC_LIST" "$FILTERED_TOC" "$SRC_COUNTS" "$DST_COUNTS"
 }
 trap cleanup EXIT
 
@@ -54,11 +63,18 @@ SHA256="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
 echo "Archive created: bytes=${SIZE_BYTES} sha256=${SHA256}"
 
 echo "2/4 Validating archive table of contents..."
-pg_restore --list "$ARCHIVE" >/dev/null
+TOC_LIST="$(mktemp)"
+pg_restore --list "$ARCHIVE" > "$TOC_LIST"
 
 echo "3/4 Restoring archive into RESTORE_DATABASE_URL..."
 RESTORE_FLAGS=(--no-owner --no-acl --exit-on-error)
-if [ "${SKIP_CLEAN:-0}" != "1" ]; then
+if [ "${SKIP_CLEAN:-0}" = "1" ]; then
+  # Every fresh PostgreSQL DB already contains schema `public`; omit its CREATE SCHEMA
+  # line so `--exit-on-error` stays strict for every real table/index/data error.
+  FILTERED_TOC="$(mktemp)"
+  grep -vE '^[0-9]+; [0-9]+ [0-9]+ SCHEMA - public( |$)' "$TOC_LIST" > "$FILTERED_TOC"
+  RESTORE_FLAGS+=(--use-list="$FILTERED_TOC")
+else
   RESTORE_FLAGS+=(--clean --if-exists)
 fi
 pg_restore "${RESTORE_FLAGS[@]}" --dbname="$RESTORE_DATABASE_URL" "$ARCHIVE"
@@ -68,7 +84,6 @@ COUNTS_SQL="SELECT table_name, (xpath('/row/cnt/text()', query_to_xml(format('SE
 
 SRC_COUNTS="$(mktemp)"
 DST_COUNTS="$(mktemp)"
-trap 'rm -f "$SRC_COUNTS" "$DST_COUNTS"; cleanup' EXIT
 
 psql "$SOURCE_DATABASE_URL" -AtF '|' -c "$COUNTS_SQL" > "$SRC_COUNTS"
 psql "$RESTORE_DATABASE_URL" -AtF '|' -c "$COUNTS_SQL" > "$DST_COUNTS"

@@ -224,9 +224,9 @@ End-to-end live verification lives in [e2e/post-deploy-smoke.spec.ts](./e2e/post
 
 ### Automated Execution
 
-- [.github/workflows/post-deploy-smoke.yml](./.github/workflows/post-deploy-smoke.yml) triggers automatically on every successful Vercel `deployment_status` event and via manual `workflow_dispatch`.
-- **Production:** Tests `https://blogexpo.vercel.app` (or `vars.PRODUCTION_URL`) with `POST_DEPLOY_EXPECT_STRICT_PROD=1`. If `VERCEL_AUTOMATION_BYPASS_SECRET` is set, tests the deployment's unique URL directly.
-- **Previews:** Tests SSO-protected preview URLs when `VERCEL_AUTOMATION_BYPASS_SECRET` is configured; otherwise logs a notice and skips cleanly.
+- [.github/workflows/post-deploy-smoke.yml](./.github/workflows/post-deploy-smoke.yml) triggers automatically on Vercel's GitHub commit **`status`** event (`context: "Vercel"`, `state: "success"` on `master`/`main`), supports Vercel's `repository_dispatch` (`vercel.deployment.ready`) event, and supports manual `workflow_dispatch`.
+- **Production:** Tests `https://blogexpo.vercel.app` (or `vars.PRODUCTION_URL`) with `POST_DEPLOY_EXPECT_STRICT_PROD=1`. With `repository_dispatch` + `VERCEL_AUTOMATION_BYPASS_SECRET`, tests the deployment's unique URL directly.
+- **Previews:** Skips cleanly on default commit-status events because SSO protection gates preview URLs; enable `repository_dispatch` + `VERCEL_AUTOMATION_BYPASS_SECRET` to smoke-test preview URLs.
 - **Upgrading to pre-promotion gating:** In Vercel **Settings → Build and Deployment → Deployment Checks**, switch to Vercel's `repository_dispatch` (`vercel.deployment.ready`) event with `vercel/repository-dispatch/actions/status@v1` and require the smoke status check before auto-assigning production domains.
 
 ### Manual Invocation

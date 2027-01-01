@@ -1,7 +1,11 @@
 name: Post-Deploy Smoke Tests
 
 on:
-  deployment_status:
+  # Vercel's GitHub integration posts commit statuses with context="Vercel" and state="success".
+  status:
+  # Optional Vercel Deployment Checks event (pre-promotion gating).
+  repository_dispatch:
+    types: [vercel.deployment.ready]
   workflow_dispatch:
     inputs:
       target_url:
@@ -17,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: post-deploy-smoke-${{ github.event.deployment.environment || 'manual' }}-${{ github.sha }}
+  group: post-deploy-smoke-${{ github.event_name }}-${{ github.event.sha || github.event.client_payload.git.sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -27,7 +31,10 @@ jobs:
     timeout-minutes: 10
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.deployment_status.state == 'success'
+      github.event_name == 'repository_dispatch' ||
+      (github.event_name == 'status' &&
+        github.event.context == 'Vercel' &&
+        github.event.state == 'success')
 
     steps:
       - name: Resolve target URL and protection mode
@@ -38,39 +45,46 @@ jobs:
           INPUT_TENANT_URL: ${{ inputs.tenant_url }}
           VAR_PROD_URL: ${{ vars.PRODUCTION_URL }}
           VAR_TENANT_URL: ${{ vars.POST_DEPLOY_TENANT_URL }}
-          DEPLOY_ENV: ${{ github.event.deployment.environment }}
-          DEPLOY_URL: ${{ github.event.deployment_status.environment_url }}
+          DISPATCH_URL: ${{ github.event.client_payload.url }}
+          DISPATCH_ENV: ${{ github.event.client_payload.environment }}
           HAS_BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
         run: |
           SKIP="0"
           STRICT="0"
+          PROD_URL="${VAR_PROD_URL:-https://blogexpo.vercel.app}"
           BASE_URL=""
           TENANT_URL="${INPUT_TENANT_URL:-$VAR_TENANT_URL}"
-          case "$DEPLOY_URL" in
-            https://vercel.com/*|http://vercel.com/*) DEPLOY_URL="" ;;
-          esac
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            BASE_URL="${INPUT_URL:-${VAR_PROD_URL:-https://blogexpo.vercel.app}}"
-            if [ "$BASE_URL" = "${VAR_PROD_URL:-https://blogexpo.vercel.app}" ]; then
+            BASE_URL="${INPUT_URL:-$PROD_URL}"
+            if [ "$BASE_URL" = "$PROD_URL" ]; then
               STRICT="1"
             fi
-          else
-            ENV_LOWER="$(echo "$DEPLOY_ENV" | tr '[:upper:]' '[:lower:]')"
-            if [ "$ENV_LOWER" = "production" ]; then
+          elif [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            if [ "$DISPATCH_ENV" = "production" ]; then
               STRICT="1"
-              if [ "$HAS_BYPASS" = "true" ] && [ -n "$DEPLOY_URL" ]; then
-                BASE_URL="$DEPLOY_URL"
-              else
-                BASE_URL="${VAR_PROD_URL:-https://blogexpo.vercel.app}"
-              fi
+            fi
+            if [ "$HAS_BYPASS" = "true" ] && [ -n "$DISPATCH_URL" ]; then
+              BASE_URL="$DISPATCH_URL"
+            elif [ "$DISPATCH_ENV" = "production" ]; then
+              BASE_URL="$PROD_URL"
             else
-              if [ "$HAS_BYPASS" = "true" ] && [ -n "$DEPLOY_URL" ]; then
-                BASE_URL="$DEPLOY_URL"
-              else
-                echo "::notice title=Post-deploy smoke::Skipping SSO-protected preview deploy ($DEPLOY_ENV). Configure VERCEL_AUTOMATION_BYPASS_SECRET to smoke-test preview URLs."
-                SKIP="1"
-              fi
+              echo "::notice title=Post-deploy smoke::Skipping SSO-protected preview dispatch. Configure VERCEL_AUTOMATION_BYPASS_SECRET to smoke-test preview URLs."
+              SKIP="1"
+            fi
+          else
+            IS_PROD_BRANCH="$(node -e '
+              const fs = require("fs");
+              const ev = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+              const names = (ev.branches ?? []).map((b) => b.name);
+              console.log(names.includes("master") || names.includes("main") ? "1" : "0");
+            ')"
+            if [ "$IS_PROD_BRANCH" = "1" ]; then
+              BASE_URL="$PROD_URL"
+              STRICT="1"
+            else
+              echo "::notice title=Post-deploy smoke::Ignoring non-production Vercel commit status (preview URLs require VERCEL_AUTOMATION_BYPASS_SECRET + repository_dispatch)."
+              SKIP="1"
             fi
           fi
 
@@ -84,6 +98,8 @@ jobs:
       - name: Checkout repository
         if: steps.target.outputs.skip != '1'
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.client_payload.git.sha || github.event.sha || github.sha }}
 
       - name: Setup pnpm
         if: steps.target.outputs.skip != '1'
