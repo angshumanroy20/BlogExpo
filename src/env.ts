@@ -154,11 +154,11 @@ export const serverEnvSchema = z
       }
     }
 
-    if (Boolean(env.VERCEL_API_TOKEN) !== Boolean(env.VERCEL_PROJECT_ID)) {
+    if (env.VERCEL_API_TOKEN && !env.VERCEL_PROJECT_ID) {
       ctx.addIssue({
         code: "custom",
-        path: [env.VERCEL_API_TOKEN ? "VERCEL_PROJECT_ID" : "VERCEL_API_TOKEN"],
-        message: "Both VERCEL_API_TOKEN and VERCEL_PROJECT_ID must be set together",
+        path: ["VERCEL_PROJECT_ID"],
+        message: "VERCEL_PROJECT_ID is required when VERCEL_API_TOKEN is set",
       });
     }
 
