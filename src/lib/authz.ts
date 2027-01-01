@@ -19,7 +19,8 @@ export type SiteAction =
   | "post:archive"
   | "taxonomy:manage"
   | "media:upload"
-  | "media:delete";
+  | "media:delete"
+  | "ai:use";
 
 export interface AuthContext {
   userId: string;
@@ -71,6 +72,7 @@ export function hasSitePermission(
     case "member:list":
     case "post:create":
     case "media:upload":
+    case "ai:use":
       return true;
 
     case "site:update_settings":

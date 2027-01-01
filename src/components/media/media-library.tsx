@@ -81,6 +81,11 @@ export function MediaLibrary({
   const [error, setError] = useState<string | null>(null);
   const [editingAltId, setEditingAltId] = useState<string | null>(null);
   const [editingAltValue, setEditingAltValue] = useState("");
+  const [aiAltPendingId, setAiAltPendingId] = useState<string | null>(null);
+  const [aiAltSuggestion, setAiAltSuggestion] = useState<{
+    itemId: string;
+    altText: string;
+  } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const canDeleteAny =
@@ -278,6 +283,39 @@ export function MediaLibrary({
     );
     setEditingAltId(null);
     setEditingAltValue("");
+    setAiAltSuggestion(null);
+  }
+
+  async function handleSuggestAlt(item: ClientMediaItem) {
+    setError(null);
+    setAiAltPendingId(item.id);
+    try {
+      const response = await fetch(`/api/sites/${siteId}/ai/suggest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          feature: "alt_text",
+          mediaId: item.id,
+          ...(item.originalFilename ? { filename: item.originalFilename } : {}),
+        }),
+      });
+      const body = (await response.json()) as {
+        suggestion?: { altText?: string };
+        error?: string;
+      };
+      if (!response.ok || !body.suggestion?.altText) {
+        setError(body.error ?? "Unable to suggest alt text.");
+        return;
+      }
+      setAiAltSuggestion({
+        itemId: item.id,
+        altText: body.suggestion.altText,
+      });
+    } catch {
+      setError("Unable to reach AI assistant right now.");
+    } finally {
+      setAiAltPendingId(null);
+    }
   }
 
   async function handleDelete(item: ClientMediaItem) {
@@ -506,7 +544,33 @@ export function MediaLibrary({
                             setEditingAltValue(event.target.value)
                           }
                         />
-                        <div className="flex gap-1">
+                        {aiAltSuggestion?.itemId === item.id ? (
+                          <div className="space-y-1 rounded border border-border bg-muted/40 p-2 text-[11px]">
+                            <p>{aiAltSuggestion.altText}</p>
+                            <div className="flex gap-1">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => {
+                                  setEditingAltValue(aiAltSuggestion.altText);
+                                  setAiAltSuggestion(null);
+                                }}
+                              >
+                                Use suggestion
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setAiAltSuggestion(null)}
+                              >
+                                Dismiss
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+                        <div className="flex flex-wrap gap-1">
                           <Button
                             type="button"
                             size="xs"
@@ -517,8 +581,22 @@ export function MediaLibrary({
                           <Button
                             type="button"
                             size="xs"
+                            variant="outline"
+                            disabled={aiAltPendingId === item.id}
+                            onClick={() => void handleSuggestAlt(item)}
+                          >
+                            {aiAltPendingId === item.id
+                              ? "Suggesting..."
+                              : "Suggest alt"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
                             variant="ghost"
-                            onClick={() => setEditingAltId(null)}
+                            onClick={() => {
+                              setEditingAltId(null);
+                              setAiAltSuggestion(null);
+                            }}
                           >
                             Cancel
                           </Button>

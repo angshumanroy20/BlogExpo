@@ -110,6 +110,12 @@ describe("hasSitePermission matrix", () => {
     expect(hasSitePermission(makeCtx("author"), "taxonomy:manage")).toBe(false);
   });
 
+  it("allows ai:use for all verified site members", () => {
+    for (const role of ["owner", "admin", "editor", "author"] as const) {
+      expect(hasSitePermission(makeCtx(role), "ai:use")).toBe(true);
+    }
+  });
+
   it("restricts author to own drafts and own unused media", () => {
     const author = makeCtx("author", "user-1");
 

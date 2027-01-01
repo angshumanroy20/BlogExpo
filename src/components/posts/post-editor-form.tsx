@@ -19,6 +19,11 @@ import {
   type ClientMediaItem,
   MediaLibrary,
 } from "@/components/media/media-library";
+import {
+  appendBlocksToDoc,
+  buildOutlineBlocks,
+  plainTextToDoc,
+} from "@/lib/ai/tiptap-outline";
 import { EMPTY_TIPTAP_DOC, type TiptapDoc } from "@/lib/posts/content";
 import {
   createPostSchema,
@@ -28,6 +33,7 @@ import {
   type PostTransitionAction,
   updatePostSchema,
 } from "@/lib/posts/validation";
+import { AiAssistantPanel } from "./ai-assistant-panel";
 import { TiptapEditor } from "./tiptap-editor";
 
 type SaveStatus =
@@ -156,7 +162,9 @@ export function PostEditorForm({
   const [lastSavedLabel, setLastSavedLabel] = useState<string>("");
   const [otherTabWarning, setOtherTabWarning] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState<"settings" | "history">("settings");
+  const [panelTab, setPanelTab] = useState<"settings" | "history" | "ai">(
+    "settings",
+  );
   const [revisions, setRevisions] = useState<RevisionRow[]>([]);
   const [revisionsLoading, setRevisionsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -695,7 +703,18 @@ export function PostEditorForm({
           ) : null}
           <Button
             type="button"
-            variant={panelOpen ? "secondary" : "ghost"}
+            variant={panelOpen && panelTab === "ai" ? "secondary" : "ghost"}
+            size="sm"
+            onClick={() => {
+              setPanelTab("ai");
+              setPanelOpen(true);
+            }}
+          >
+            AI
+          </Button>
+          <Button
+            type="button"
+            variant={panelOpen && panelTab === "settings" ? "secondary" : "ghost"}
             size="sm"
             aria-expanded={panelOpen}
             onClick={() => {
@@ -812,6 +831,14 @@ export function PostEditorForm({
                     onClick={() => setPanelTab("settings")}
                   >
                     Settings
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={panelTab === "ai" ? "default" : "ghost"}
+                    onClick={() => setPanelTab("ai")}
+                  >
+                    AI
                   </Button>
                   {mode === "edit" ? (
                     <Button
@@ -1077,6 +1104,42 @@ export function PostEditorForm({
                     </div>
                   ) : null}
                 </div>
+              ) : panelTab === "ai" ? (
+                <AiAssistantPanel
+                  siteId={siteId}
+                  title={title}
+                  excerpt={excerpt}
+                  contentJson={contentJson}
+                  coverMediaId={coverMediaId}
+                  canEdit={canEdit && saveStatus !== "conflict"}
+                  onApplyTitle={(nextTitle) => {
+                    markDirty();
+                    setTitle(nextTitle);
+                    if (!slugTouched && mode === "create") {
+                      setSlug(derivePostSlug(nextTitle));
+                    }
+                  }}
+                  onInsertOutline={(sections) => {
+                    markDirty();
+                    setContentJson((prev) =>
+                      appendBlocksToDoc(prev, buildOutlineBlocks(sections)),
+                    );
+                    setEditorResetKey((prev) => prev + 1);
+                  }}
+                  onApplyGrammar={(correctedText) => {
+                    markDirty();
+                    setContentJson(plainTextToDoc(correctedText));
+                    setEditorResetKey((prev) => prev + 1);
+                  }}
+                  onApplyMetaDescription={(nextDescription) => {
+                    markDirty();
+                    setSeoDescription(nextDescription);
+                  }}
+                  onApplyCoverAlt={(nextAlt) => {
+                    markDirty();
+                    setCoverImageAlt(nextAlt);
+                  }}
+                />
               ) : (
                 <div className="space-y-3">
                   {revisionsLoading ? (

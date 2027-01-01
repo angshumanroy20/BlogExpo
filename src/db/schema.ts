@@ -1149,7 +1149,66 @@ export const importJobs = pgTable(
   ],
 );
 
+/**
+ * Server-side AI writing assistant usage ledger for per-user daily limits
+ * and cost tracking (zero draft bodies or secrets stored).
+ */
+export const aiUsageLogs = pgTable(
+  "ai_usage_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    feature: text("feature").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    status: text("status").notNull().default("succeeded"),
+    promptTokens: integer("prompt_tokens").notNull().default(0),
+    completionTokens: integer("completion_tokens").notNull().default(0),
+    estimatedCostMicrousd: integer("estimated_cost_microusd")
+      .notNull()
+      .default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("ai_usage_logs_site_user_created_idx").on(
+      table.siteId,
+      table.userId,
+      table.createdAt,
+    ),
+    index("ai_usage_logs_user_created_idx").on(table.userId, table.createdAt),
+    index("ai_usage_logs_site_created_idx").on(table.siteId, table.createdAt),
+    check(
+      "ai_usage_logs_feature_check",
+      sql`${table.feature} IN ('title_ideas', 'outline', 'grammar_fixes', 'meta_description', 'alt_text')`,
+    ),
+    check(
+      "ai_usage_logs_status_check",
+      sql`${table.status} IN ('succeeded', 'failed')`,
+    ),
+    check(
+      "ai_usage_logs_prompt_tokens_nonneg_check",
+      sql`${table.promptTokens} >= 0`,
+    ),
+    check(
+      "ai_usage_logs_completion_tokens_nonneg_check",
+      sql`${table.completionTokens} >= 0`,
+    ),
+    check(
+      "ai_usage_logs_cost_nonneg_check",
+      sql`${table.estimatedCostMicrousd} >= 0`,
+    ),
+  ],
+);
+
 export type User = typeof user.$inferSelect;
+export type AiUsageLog = typeof aiUsageLogs.$inferSelect;
 export type TwoFactor = typeof twoFactor.$inferSelect;
 export type Site = typeof sites.$inferSelect;
 export type NewSite = typeof sites.$inferInsert;

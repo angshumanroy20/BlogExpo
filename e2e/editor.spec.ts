@@ -103,6 +103,23 @@ test.describe("editor full lifecycle (requires PostgreSQL)", () => {
       ).toBeVisible();
       await page.getByRole("button", { name: /restore v1/i }).click();
       await expect(titleInput).toHaveValue("First E2E Post");
+
+      // 7. Open AI writing assistant tab and verify approval-gated UI renders safely
+      currentStep = "ai-panel-preview-only";
+      await page
+        .getByRole("complementary", {
+          name: "Post settings and revision history",
+        })
+        .getByRole("button", { name: /^AI$/i })
+        .click();
+      await expect(
+        page.getByText(/suggestions are preview-only/i),
+      ).toBeVisible();
+      await expect(page.getByTestId("ai-quota-summary")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /generate suggestion/i }),
+      ).toBeDisabled();
+      await expect(titleInput).toHaveValue("First E2E Post");
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       const visibleBody = (

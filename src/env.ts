@@ -54,6 +54,17 @@ const optionalPositiveInt = z
   )
   .optional();
 
+const optionalNonNegativeNumber = z
+  .string()
+  .trim()
+  .transform((value) => (value.length > 0 ? Number(value) : undefined))
+  .refine(
+    (value) =>
+      value === undefined || (Number.isFinite(value) && value >= 0),
+    { message: "Must be a non-negative number" },
+  )
+  .optional();
+
 export const DEFAULT_MEDIA_MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 export const DEFAULT_SITE_STORAGE_LIMIT_BYTES = 100 * 1024 * 1024; // 100 MB
 
@@ -111,6 +122,16 @@ export const serverEnvSchema = z
       .optional(),
     RAZORPAY_KEY_SECRET: optionalNonEmpty,
     RAZORPAY_WEBHOOK_SECRET: optionalNonEmpty,
+    AI_PROVIDER: z
+      .enum(["openai_compatible", "gemini", "anthropic"])
+      .optional(),
+    AI_API_KEY: optionalNonEmpty,
+    AI_BASE_URL: httpUrlSchema.optional(),
+    AI_MODEL: optionalNonEmpty,
+    AI_DAILY_REQUEST_LIMIT: optionalPositiveInt,
+    AI_DAILY_BUDGET_MICROUSD: optionalPositiveInt,
+    AI_INPUT_COST_PER_MILLION_USD: optionalNonNegativeNumber,
+    AI_OUTPUT_COST_PER_MILLION_USD: optionalNonNegativeNumber,
   })
   .superRefine((env, ctx) => {
     const hasGoogleId = Boolean(env.GOOGLE_CLIENT_ID);
@@ -249,4 +270,8 @@ export function isRazorpayConfigured(env: ServerEnv): boolean {
       env.RAZORPAY_KEY_SECRET &&
       env.RAZORPAY_WEBHOOK_SECRET,
   );
+}
+
+export function isAiConfigured(env: ServerEnv): boolean {
+  return Boolean(env.AI_API_KEY);
 }
