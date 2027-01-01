@@ -1,0 +1,101 @@
+name: Automated DB Backup & Restore Drill
+
+on:
+  schedule:
+    # Daily at 02:00 UTC (07:30 IST).
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup-and-verify:
+    name: Encrypted pg_dump & Ephemeral Restore Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres-restore:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: restore_user
+          POSTGRES_DB: blogexpo_restore_verify
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U restore_user -d blogexpo_restore_verify"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Check backup secrets configuration
+        id: config
+        env:
+          HAS_DB_URL: ${{ secrets.BACKUP_DATABASE_URL != '' }}
+          HAS_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE != '' }}
+        run: |
+          if [ "$HAS_DB_URL" != "true" ]; then
+            echo "::warning title=DB Backup::BACKUP_DATABASE_URL secret is not configured yet. See DEPLOY.md section 4."
+            echo "ready=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$HAS_PASSPHRASE" != "true" ]; then
+            echo "::error title=DB Backup::BACKUP_PASSPHRASE secret is required so production dumps are never uploaded unencrypted."
+            exit 1
+          fi
+          echo "ready=1" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.config.outputs.ready == '1'
+        uses: actions/checkout@v4
+
+      - name: Ensure PostgreSQL 17 client tools
+        if: steps.config.outputs.ready == '1'
+        run: |
+          if ! pg_dump --version 2>/dev/null | grep -q " 17\."; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-common ca-certificates curl
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            sudo apt-get install -y -qq postgresql-client-17
+            echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Dump, restore-verify, and encrypt backup
+        if: steps.config.outputs.ready == '1'
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          RESTORE_DATABASE_URL: postgresql://restore_user@127.0.0.1:5432/blogexpo_restore_verify
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+          mkdir -p backup-out
+          RAW_DUMP="backup-out/blogexpo-${STAMP}.dump"
+          ENC_DUMP="backup-out/blogexpo-${STAMP}.dump.enc"
+
+          DUMP_PATH="$RAW_DUMP" SKIP_CLEAN=1 bash scripts/verify-backup-restore.sh
+
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -pass env:BACKUP_PASSPHRASE \
+            -in "$RAW_DUMP" \
+            -out "$ENC_DUMP"
+
+          # Immediately remove plaintext archive before uploading artifacts.
+          rm -f "$RAW_DUMP"
+          sha256sum "$ENC_DUMP" > "${ENC_DUMP}.sha256"
+          cat "${ENC_DUMP}.sha256"
+
+      - name: Upload encrypted backup artifact
+        if: steps.config.outputs.ready == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: blogexpo-db-backup-${{ github.run_id }}
+          path: backup-out/*.enc*
+          retention-days: 30
+          if-no-files-found: error

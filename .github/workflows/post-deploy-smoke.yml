@@ -1,0 +1,114 @@
+name: Post-Deploy Smoke Tests
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "Base URL to smoke-test (defaults to https://blogexpo.vercel.app)"
+        required: false
+        type: string
+      tenant_url:
+        description: "Optional tenant subdomain URL (e.g., https://demo.yourdomain.com)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: post-deploy-smoke-${{ github.event.deployment.environment || 'manual' }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Live Smoke Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.deployment_status.state == 'success'
+
+    steps:
+      - name: Resolve target URL and protection mode
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_URL: ${{ inputs.target_url }}
+          INPUT_TENANT_URL: ${{ inputs.tenant_url }}
+          VAR_PROD_URL: ${{ vars.PRODUCTION_URL }}
+          VAR_TENANT_URL: ${{ vars.POST_DEPLOY_TENANT_URL }}
+          DEPLOY_ENV: ${{ github.event.deployment.environment }}
+          DEPLOY_URL: ${{ github.event.deployment_status.environment_url }}
+          HAS_BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
+        run: |
+          SKIP="0"
+          STRICT="0"
+          BASE_URL=""
+          TENANT_URL="${INPUT_TENANT_URL:-$VAR_TENANT_URL}"
+          case "$DEPLOY_URL" in
+            https://vercel.com/*|http://vercel.com/*) DEPLOY_URL="" ;;
+          esac
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            BASE_URL="${INPUT_URL:-${VAR_PROD_URL:-https://blogexpo.vercel.app}}"
+            if [ "$BASE_URL" = "${VAR_PROD_URL:-https://blogexpo.vercel.app}" ]; then
+              STRICT="1"
+            fi
+          else
+            ENV_LOWER="$(echo "$DEPLOY_ENV" | tr '[:upper:]' '[:lower:]')"
+            if [ "$ENV_LOWER" = "production" ]; then
+              STRICT="1"
+              if [ "$HAS_BYPASS" = "true" ] && [ -n "$DEPLOY_URL" ]; then
+                BASE_URL="$DEPLOY_URL"
+              else
+                BASE_URL="${VAR_PROD_URL:-https://blogexpo.vercel.app}"
+              fi
+            else
+              if [ "$HAS_BYPASS" = "true" ] && [ -n "$DEPLOY_URL" ]; then
+                BASE_URL="$DEPLOY_URL"
+              else
+                echo "::notice title=Post-deploy smoke::Skipping SSO-protected preview deploy ($DEPLOY_ENV). Configure VERCEL_AUTOMATION_BYPASS_SECRET to smoke-test preview URLs."
+                SKIP="1"
+              fi
+            fi
+          fi
+
+          BASE_URL="${BASE_URL%/}"
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
+          echo "tenant_url=$TENANT_URL" >> "$GITHUB_OUTPUT"
+          echo "strict_prod=$STRICT" >> "$GITHUB_OUTPUT"
+          echo "Target URL: ${BASE_URL:-<skipped>} (strict_prod=$STRICT)"
+
+      - name: Checkout repository
+        if: steps.target.outputs.skip != '1'
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        if: steps.target.outputs.skip != '1'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        if: steps.target.outputs.skip != '1'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        if: steps.target.outputs.skip != '1'
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        if: steps.target.outputs.skip != '1'
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run post-deploy smoke suite
+        if: steps.target.outputs.skip != '1'
+        env:
+          POST_DEPLOY_BASE_URL: ${{ steps.target.outputs.base_url }}
+          POST_DEPLOY_TENANT_URL: ${{ steps.target.outputs.tenant_url }}
+          POST_DEPLOY_EXPECT_STRICT_PROD: ${{ steps.target.outputs.strict_prod }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: pnpm test:smoke:live
